@@ -1,5 +1,7 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Claims;
 using AISEO.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace AISEO.Api.Middleware;
@@ -11,9 +13,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
         AppDbContext db,
         TenantContext tenantContext)
     {
-        // Only endpoints explicitly marked as tenant-scoped require tenant selection.
-        // This keeps platform-level endpoints (health, authentication, central admin)
-        // independent from a customer tenant while making tenant scope opt-in and reviewable.
+        // Only explicitly marked endpoints require a validated tenant context.
         var isTenantScoped =
             context.GetEndpoint()?.Metadata.GetMetadata<TenantScopedAttribute>() is not null;
 
@@ -53,16 +53,23 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             return;
         }
 
-        // Membership and tenant status are checked before SESSION_CONTEXT is set.
-        // These are control-plane lookups; tenant-owned data access starts below.
-        var hasMembership = await db.TenantMemberships
-            .AsNoTracking()
-            .AnyAsync(x => x.TenantId == tenantId &&
-                           x.UserId == userId &&
-                           x.Status == "active",
-                context.RequestAborted);
+        // Validate the user, membership and tenant before establishing SQL tenant scope.
+        // This query intentionally uses only control-plane tables.
+        var hasAccess = await (
+            from membership in db.TenantMemberships.AsNoTracking()
+            join user in db.Users.AsNoTracking()
+                on membership.UserId equals user.Id
+            join tenant in db.Tenants.AsNoTracking()
+                on membership.TenantId equals tenant.Id
+            where membership.TenantId == tenantId
+                  && membership.UserId == userId
+                  && membership.Status == "active"
+                  && user.Status == "active"
+                  && tenant.Status == "active"
+            select membership.Id
+        ).AnyAsync(context.RequestAborted);
 
-        if (!hasMembership)
+        if (!hasAccess)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsJsonAsync(new
@@ -76,73 +83,92 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             return;
         }
 
-        var tenantIsActive = await db.Tenants
-            .AsNoTracking()
-            .AnyAsync(x => x.Id == tenantId && x.Status == "active",
-                context.RequestAborted);
-
-        if (!tenantIsActive)
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return;
-        }
-
-        await using var transaction =
-            await db.Database.BeginTransactionAsync(context.RequestAborted);
-
-        var sessionContextWasSet = false;
-        tenantContext.Set(tenantId);
+        var connectionOpened = false;
+        var sessionContextMayBeSet = false;
+        Exception? requestException = null;
 
         try
         {
-            // Mark cleanup as required before sending the command: a network or
-            // cancellation failure can occur after SQL Server applied the value.
-            sessionContextWasSet = true;
+            // Pin this DbContext to one physical SQL connection for the complete
+            // tenant-scoped request. This avoids a request-wide database transaction.
+            await db.Database.OpenConnectionAsync(context.RequestAborted);
+            connectionOpened = true;
+
+            tenantContext.Set(tenantId);
+
+            // Set the cleanup flag before executing the command because cancellation
+            // or a network failure can occur after SQL Server applies the value.
+            sessionContextMayBeSet = true;
             await DatabaseTenantSecurity.SetTenantAsync(
-                db, tenantId, context.RequestAborted);
+                db,
+                tenantId,
+                context.RequestAborted);
 
             await next(context);
-
-            // Clear the connection-scoped value before the connection can return
-            // to the pool. Do not use the request token for security cleanup.
-            await DatabaseTenantSecurity.ClearTenantAsync(db, CancellationToken.None);
-            sessionContextWasSet = false;
-
-            if (context.Response.StatusCode < StatusCodes.Status400BadRequest)
-                await transaction.CommitAsync(context.RequestAborted);
-            else
-                await transaction.RollbackAsync(context.RequestAborted);
         }
-        catch
+        catch (Exception ex)
         {
-            if (sessionContextWasSet)
-            {
-                try
-                {
-                    await DatabaseTenantSecurity.ClearTenantAsync(
-                        db, CancellationToken.None);
-                }
-                catch
-                {
-                    // Preserve the original exception. The request-scoped DbContext
-                    // and connection are disposed after this middleware completes.
-                }
-            }
-
-            try
-            {
-                await transaction.RollbackAsync(CancellationToken.None);
-            }
-            catch
-            {
-                // Preserve the original request exception.
-            }
-
+            requestException = ex;
             throw;
         }
         finally
         {
             tenantContext.Clear();
+
+            Exception? cleanupException = null;
+
+            if (connectionOpened && sessionContextMayBeSet)
+            {
+                try
+                {
+                    // Security cleanup must run even if the request was cancelled.
+                    await DatabaseTenantSecurity.ClearTenantAsync(
+                        db,
+                        CancellationToken.None);
+
+                    sessionContextMayBeSet = false;
+                }
+                catch (Exception ex)
+                {
+                    cleanupException = ex;
+
+                    // Do not return a connection with an unknown SESSION_CONTEXT
+                    // to the pool. ClearPool marks its pooled connections for disposal.
+                    try
+                    {
+                        if (db.Database.GetDbConnection() is SqlConnection sqlConnection)
+                        {
+                            SqlConnection.ClearPool(sqlConnection);
+                        }
+                    }
+                    catch (Exception poolException)
+                    {
+                        cleanupException = new AggregateException(
+                            "Failed to clear SQL SESSION_CONTEXT and its connection pool.",
+                            ex,
+                            poolException);
+                    }
+                }
+            }
+
+            if (connectionOpened)
+            {
+                try
+                {
+                    await db.Database.CloseConnectionAsync();
+                }
+                catch (Exception closeException)
+                {
+                    cleanupException ??= closeException;
+                }
+            }
+
+            // Preserve the original endpoint exception. If the request itself
+            // succeeded, surface a cleanup failure instead of silently continuing.
+            if (requestException is null && cleanupException is not null)
+            {
+                ExceptionDispatchInfo.Capture(cleanupException).Throw();
+            }
         }
     }
 }

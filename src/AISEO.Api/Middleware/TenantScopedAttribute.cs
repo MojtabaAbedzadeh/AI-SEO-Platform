@@ -5,4 +5,6 @@ namespace AISEO.Api.Middleware;
 /// SESSION_CONTEXT before it accesses tenant-owned data.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
-public sealed class TenantScopedAttribute : Attribute;
+public sealed class TenantScopedAttribute : Attribute
+{
+}

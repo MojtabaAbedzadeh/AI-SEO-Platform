@@ -23,19 +23,19 @@ public sealed class AuthController(
     IWebHostEnvironment environment) : ControllerBase
 {
     public sealed record RegisterRequest(
-        [property: Required, StringLength(180, MinimumLength = 2)]
+        [Required, StringLength(180, MinimumLength = 2)]
         string DisplayName,
-        [property: Required, EmailAddress, StringLength(256)]
+        [Required, EmailAddress, StringLength(256)]
         string Email,
-        [property: Required, StringLength(180, MinimumLength = 2)]
+        [Required, StringLength(180, MinimumLength = 2)]
         string WorkspaceName,
-        [property: Required, StringLength(128, MinimumLength = 12)]
+        [Required, StringLength(128, MinimumLength = 12)]
         string Password);
 
     public sealed record LoginRequest(
-        [property: Required, EmailAddress, StringLength(256)]
+        [Required, EmailAddress, StringLength(256)]
         string Email,
-        [property: Required, StringLength(128, MinimumLength = 1)]
+        [Required, StringLength(128, MinimumLength = 1)]
         string Password);
 
     private sealed record TenantSummary(

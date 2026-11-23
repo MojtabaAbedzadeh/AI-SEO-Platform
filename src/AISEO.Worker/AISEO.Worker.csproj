@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AISEO.Application/AISEO.Application.csproj" />
+    <ProjectReference Include="../AISEO.Infrastructure/AISEO.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

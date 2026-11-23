@@ -25,7 +25,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
 
         if (context.User.Identity?.IsAuthenticated != true)
         {
-            await next(context);
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
@@ -95,9 +95,11 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
 
         try
         {
+            // Mark cleanup as required before sending the command: a network or
+            // cancellation failure can occur after SQL Server applied the value.
+            sessionContextWasSet = true;
             await DatabaseTenantSecurity.SetTenantAsync(
                 db, tenantId, context.RequestAborted);
-            sessionContextWasSet = true;
 
             await next(context);
 

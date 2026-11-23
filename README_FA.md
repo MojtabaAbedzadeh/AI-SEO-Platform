@@ -103,3 +103,48 @@ Redis نیز در Compose موجود است.
 - Migration PostgreSQL و SQLهای PostgreSQL قبلی را روی SQL Server اجرا نکنید.
 - قبل از Production، RLS باید برای همه جداول tenant-owned تکمیل و با دو Tenant واقعی تست شود.
 - کلید JWT نمونه را با User Secrets یا Environment Variables جایگزین کنید.
+
+
+## احراز هویت و مدیریت فضای کاری
+
+مسیرهای نسخه اول Authentication:
+- `POST /api/v1/auth/register`: ساخت حساب توسعه‌ای، ایجاد Tenant و عضویت اولیه با نقش `owner`.
+- `POST /api/v1/auth/login`: ورود با ایمیل و رمز عبور و دریافت JWT.
+- `GET /api/v1/auth/me`: دریافت مشخصات کاربر و فهرست Tenantهای فعال؛ نیازمند Bearer Token.
+
+نمونه بدنه ثبت‌نام در Development:
+```json
+{
+  "displayName": "Test User",
+  "email": "user@example.com",
+  "workspaceName": "My Workspace",
+  "password": "Use-A-Strong-Password-123!"
+}
+```
+
+نمونه ورود:
+```json
+{
+  "email": "user@example.com",
+  "password": "Use-A-Strong-Password-123!"
+}
+```
+
+پاسخ موفق شامل `accessToken`، نوع `Bearer`، زمان انقضا، اطلاعات کاربر و Tenantهای در دسترس است. برای فراخوانی APIهای Tenant-scoped، توکن را در هدر `Authorization: Bearer <token>` و شناسه Tenant انتخاب‌شده را در هدر `X-Tenant-ID` ارسال کنید. سرور عضویت و وضعیت حساب و Tenant را مجدداً بررسی می‌کند؛ ارسال شناسه Tenant به‌تنهایی مجوز دسترسی نیست.
+
+محدودیت‌های امنیتی نسخه فعلی:
+- رمز عبور حداقل ۱۲ کاراکتر و شامل حروف بزرگ، حروف کوچک، عدد و نماد است.
+- پس از ۵ تلاش ناموفق، حساب برای ۱۵ دقیقه قفل می‌شود.
+- درخواست‌های ورود و ثبت‌نام به ۱۰ درخواست در دقیقه برای هر IP محدود شده‌اند.
+- ثبت‌نام عمومی فعلاً فقط در محیط Development فعال است. در محیط‌های غیر Development، ثبت‌نام تا زمان پیکربندی سرویس ارسال و تأیید ایمیل با پاسخ 503 غیرفعال است.
+- در محیط‌های غیر Development، ورود به حساب نیازمند تأیید ایمیل است. جریان ارسال و تأیید ایمیل هنوز پیاده‌سازی نشده و پیش‌نیاز انتشار عمومی است.
+- Access Token فعلی ۳۰ دقیقه اعتبار دارد (قابل تنظیم با `Jwt:AccessTokenMinutes` و محدود به ۵ تا ۱۲۰ دقیقه). Refresh Token هنوز پیاده‌سازی نشده است.
+- ثبت‌نام در Development حساب و Tenant را فعال می‌کند و کاربر را با نقش `owner` عضو آن می‌کند؛ این رفتار را برای Production بدون تکمیل تأیید ایمیل و کنترل‌های ضدسوءاستفاده فعال نکنید.
+
+تنظیمات JWT موردنیاز:
+- `Jwt:SigningKey`: کلید محرمانه حداقل ۳۲ بایت.
+- `Jwt:Issuer`: صادرکننده توکن.
+- `Jwt:Audience`: مخاطب توکن.
+- `Jwt:AccessTokenMinutes`: اختیاری؛ پیش‌فرض ۳۰ دقیقه.
+
+این مقادیر را فقط در User Secrets یا Environment Variables نگهداری کنید و در Git commit نکنید.

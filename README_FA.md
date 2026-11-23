@@ -105,6 +105,32 @@ Redis نیز در Compose موجود است.
 - کلید JWT نمونه را با User Secrets یا Environment Variables جایگزین کنید.
 
 
+## مدیریت وب‌سایت‌ها
+
+تمام مسیرهای زیر نیازمند Bearer Token معتبر و هدر `X-Tenant-ID` هستند. سرور عضویت فعال کاربر در Tenant انتخاب‌شده را بررسی می‌کند و جداسازی داده‌ها با EF Core Query Filter و SQL Server RLS اعمال می‌شود.
+
+- `GET /api/v1/sites`: فهرست حداکثر ۱۰۰ سایت فعال/در انتظار فضای کاری انتخاب‌شده؛ سایت‌های آرشیوشده نمایش داده نمی‌شوند.
+- `GET /api/v1/sites/{id}`: جزئیات یک سایت در فضای کاری انتخاب‌شده.
+- `POST /api/v1/sites`: ثبت سایت جدید. در نسخه فعلی فقط CMS از نوع `wordpress` پذیرفته می‌شود و وضعیت اولیه `pending` است.
+- `PUT /api/v1/sites/{id}`: ویرایش نام سایت.
+- `DELETE /api/v1/sites/{id}`: آرشیو نرم‌افزاری سایت با وضعیت `archived`. رکورد فیزیکی حذف نمی‌شود تا روابط احتمالی مجوزها و سوابق حفظ شوند.
+
+نمونه ثبت سایت:
+```json
+{
+  "name": "My WordPress Site",
+  "url": "https://example.com",
+  "cmsType": "wordpress"
+}
+```
+
+نمونه ویرایش نام:
+```json
+{
+  "name": "Updated Site Name"
+}
+```
+
 ## احراز هویت و مدیریت فضای کاری
 
 مسیرهای نسخه اول Authentication:

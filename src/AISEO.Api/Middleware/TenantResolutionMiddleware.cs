@@ -11,8 +11,13 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
         AppDbContext db,
         TenantContext tenantContext)
     {
-        if (context.Request.Path.StartsWithSegments("/health") ||
-            context.Request.Path.StartsWithSegments("/openapi"))
+        // Only endpoints explicitly marked as tenant-scoped require tenant selection.
+        // This keeps platform-level endpoints (health, authentication, central admin)
+        // independent from a customer tenant while making tenant scope opt-in and reviewable.
+        var isTenantScoped =
+            context.GetEndpoint()?.Metadata.GetMetadata<TenantScopedAttribute>() is not null;
+
+        if (!isTenantScoped)
         {
             await next(context);
             return;
@@ -30,7 +35,11 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsJsonAsync(new
             {
-                error = new { code = "TENANT_REQUIRED", message = "A valid X-Tenant-ID header is required." }
+                error = new
+                {
+                    code = "TENANT_REQUIRED",
+                    message = "A valid X-Tenant-ID header is required."
+                }
             });
             return;
         }
@@ -44,6 +53,8 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             return;
         }
 
+        // Membership and tenant status are checked before SESSION_CONTEXT is set.
+        // These are control-plane lookups; tenant-owned data access starts below.
         var hasMembership = await db.TenantMemberships
             .AsNoTracking()
             .AnyAsync(x => x.TenantId == tenantId &&
@@ -56,7 +67,11 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsJsonAsync(new
             {
-                error = new { code = "TENANT_FORBIDDEN", message = "No active membership for selected tenant." }
+                error = new
+                {
+                    code = "TENANT_FORBIDDEN",
+                    message = "No active membership for selected tenant."
+                }
             });
             return;
         }
@@ -72,22 +87,26 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             return;
         }
 
-        tenantContext.Set(tenantId);
         await using var transaction =
             await db.Database.BeginTransactionAsync(context.RequestAborted);
 
         var sessionContextWasSet = false;
+        tenantContext.Set(tenantId);
+
         try
         {
-            await DatabaseTenantSecurity.SetTenantAsync(db, tenantId, context.RequestAborted);
+            await DatabaseTenantSecurity.SetTenantAsync(
+                db, tenantId, context.RequestAborted);
             sessionContextWasSet = true;
 
             await next(context);
 
+            // Clear the connection-scoped value before the connection can return
+            // to the pool. Do not use the request token for security cleanup.
             await DatabaseTenantSecurity.ClearTenantAsync(db, CancellationToken.None);
             sessionContextWasSet = false;
 
-            if (context.Response.StatusCode < 400)
+            if (context.Response.StatusCode < StatusCodes.Status400BadRequest)
                 await transaction.CommitAsync(context.RequestAborted);
             else
                 await transaction.RollbackAsync(context.RequestAborted);
@@ -98,12 +117,13 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
             {
                 try
                 {
-                    await DatabaseTenantSecurity.ClearTenantAsync(db, CancellationToken.None);
+                    await DatabaseTenantSecurity.ClearTenantAsync(
+                        db, CancellationToken.None);
                 }
                 catch
                 {
-                    // The connection is disposed with the request-scoped DbContext.
-                    // Keep the original exception; pool reset is an additional safeguard.
+                    // Preserve the original exception. The request-scoped DbContext
+                    // and connection are disposed after this middleware completes.
                 }
             }
 

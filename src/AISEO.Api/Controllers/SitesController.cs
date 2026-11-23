@@ -1,3 +1,4 @@
+using AISEO.Api.Middleware;
 using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -8,6 +9,7 @@ namespace AISEO.Api.Controllers;
 
 [ApiController]
 [Authorize]
+[TenantScoped]
 [Route("api/v1/sites")]
 public sealed class SitesController(AppDbContext db, TenantContext tenantContext) : ControllerBase
 {
@@ -30,12 +32,8 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
         {
-            ModelState.AddModelError(
-    "url",
-    "A valid HTTP or HTTPS URL is required."
-);
-
-return ValidationProblem(ModelState);
+            ModelState.AddModelError("url", "A valid HTTP or HTTPS URL is required.");
+            return ValidationProblem(ModelState);
         }
 
         var domain = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
@@ -44,7 +42,8 @@ return ValidationProblem(ModelState);
 
         var site = new Site
         {
-            TenantId = tenantContext.TenantId ?? throw new InvalidOperationException("Tenant context is missing."),
+            TenantId = tenantContext.TenantId
+                ?? throw new InvalidOperationException("Tenant context is missing."),
             Name = request.Name.Trim(),
             CanonicalUrl = request.Url.TrimEnd('/'),
             NormalizedDomain = domain,

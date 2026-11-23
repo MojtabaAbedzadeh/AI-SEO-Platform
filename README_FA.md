@@ -75,11 +75,14 @@ dotnet ef database update --project .\\src\\AISEO.Infrastructure\\AISEO.Infrastr
 برنامه باید با یک Login/Database User عادی اجرا شود؛ نه sysadmin و نه db_owner. اسکریپت RLS فعلاً فقط جدول‌های sites و licenses را پوشش می‌دهد. برای هر جدول tenant-owned جدید باید predicate اضافه شود.
 
 Middleware:
-- ابتدا عضویت فعال کاربر را بررسی می‌کند.
-- سپس transaction باز می‌کند.
-- `SESSION_CONTEXT('tenant_id')` را تنظیم می‌کند.
-- پس از اتمام درخواست آن را پاک می‌کند تا روی connection pool باقی نماند.
+- ابتدا فعال بودن حساب کاربر، عضویت فعال و فعال بودن Tenant را بررسی می‌کند.
+- پس از اعتبارسنجی، یک SQL connection را برای محدوده درخواست باز و ثابت نگه می‌دارد؛ از transaction سراسری برای کل درخواست استفاده نمی‌کند.
+- `SESSION_CONTEXT('tenant_id')` را روی همان connection تنظیم می‌کند.
+- در مسیر موفقیت، خطا و لغو درخواست، مقدار tenant را با توکن مستقل پاک‌سازی می‌کند.
+- اگر پاک‌سازی شکست بخورد، connection pool مربوط به آن connection را برای جلوگیری از استفاده مجدد ناامن پاک می‌کند.
 - EF Core Query Filter نیز همچنان به‌عنوان لایه اول جداسازی فعال است.
+- `UseRouting` پیش از Middleware اجرا می‌شود تا metadata مربوط به `[TenantScoped]` در دسترس باشد.
+- فقط endpointهای دارای `[TenantScoped]` وارد این مسیر می‌شوند؛ endpointهای عمومی مانند `/health` به انتخاب Tenant نیاز ندارند.
 
 ## Docker اختیاری
 اگر نمی‌خواهید از SQL Server نصب‌شده روی ویندوز استفاده کنید، سرویس SQL Server 2022 Developer در Compose با profile اختیاری قرار دارد. برای اجرای آن ابتدا متغیر MSSQL_SA_PASSWORD را در محیط تنظیم کنید و سپس:
@@ -87,6 +90,12 @@ Middleware:
 docker compose -f .\\infrastructure\\docker\\docker-compose.yml --profile sqlserver-docker up -d
 ```
 Redis نیز در Compose موجود است.
+
+## پیکربندی محرمانه و اجرای API
+- `ConnectionStrings:DefaultConnection` و `Jwt:SigningKey` را در User Secrets یا Environment Variables نگه دارید؛ هیچ secretای را در Git commit نکنید.
+- کلید JWT باید حداقل ۳۲ بایت باشد. برای اعتبارسنجی توکن‌ها، `Jwt:Issuer` و `Jwt:Audience` نیز باید در محیط اجرا مقداردهی شوند.
+- اجرای API در Development: `dotnet run --project .\\src\\AISEO.Api\\AISEO.Api.csproj`
+- بررسی سلامت سرویس: `https://localhost:<port>/health` یا آدرس HTTP نمایش‌داده‌شده در خروجی اجرا.
 
 ## نکات مهم
 - نسخه‌های بسته‌های Microsoft EF Core در این پروژه روی 10.0.15 هم‌تراز شده‌اند.

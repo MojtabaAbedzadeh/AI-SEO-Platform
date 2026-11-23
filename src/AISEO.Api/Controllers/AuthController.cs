@@ -15,7 +15,6 @@ namespace AISEO.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/auth")]
-[AllowAnonymous]
 public sealed class AuthController(
     UserManager<ApplicationUser> userManager,
     SignInManager<ApplicationUser> signInManager,
@@ -45,6 +44,7 @@ public sealed class AuthController(
         string Role);
 
     [HttpPost("register")]
+    [AllowAnonymous]
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register(
         RegisterRequest request,
@@ -134,6 +134,7 @@ public sealed class AuthController(
     }
 
     [HttpPost("login")]
+    [AllowAnonymous]
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login(
         LoginRequest request,

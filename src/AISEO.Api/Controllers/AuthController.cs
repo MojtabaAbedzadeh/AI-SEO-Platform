@@ -19,7 +19,8 @@ public sealed class AuthController(
     UserManager<ApplicationUser> userManager,
     SignInManager<ApplicationUser> signInManager,
     AppDbContext db,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration,
+    IWebHostEnvironment environment) : ControllerBase
 {
     public sealed record RegisterRequest(
         [property: Required, StringLength(180, MinimumLength = 2)]
@@ -50,6 +51,18 @@ public sealed class AuthController(
         RegisterRequest request,
         CancellationToken cancellationToken)
     {
+        if (!environment.IsDevelopment())
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                error = new
+                {
+                    code = "EMAIL_VERIFICATION_NOT_CONFIGURED",
+                    message = "Public registration is disabled until an email verification provider is configured."
+                }
+            });
+        }
+
         var email = request.Email.Trim();
         var existingUser = await userManager.FindByEmailAsync(email);
 

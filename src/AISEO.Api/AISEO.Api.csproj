@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>AISEO.Api</RootNamespace>
+    <UserSecretsId>c48fc7f1-6c91-43d7-b85f-a4700ce5f0a3</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

@@ -35,7 +35,7 @@ builder.Services
 
         // Production sign-in requires verified email. A confirmation delivery
         // workflow must be configured before enabling public production registration.
-        options.SignIn.RequireConfirmedEmail = builder.Environment.IsProduction();
+        options.SignIn.RequireConfirmedEmail = !builder.Environment.IsDevelopment();
     })
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<AppDbContext>()

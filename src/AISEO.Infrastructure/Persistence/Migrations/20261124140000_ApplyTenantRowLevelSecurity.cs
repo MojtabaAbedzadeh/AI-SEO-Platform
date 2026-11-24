@@ -10,6 +10,9 @@ public sealed class ApplyTenantRowLevelSecurity : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        // Keep schema creation, function creation and policy creation in separate
+        // SQL batches. SQL Server compiles a batch before executing it; a static
+        // reference to security.* in the same batch can fail before CREATE SCHEMA runs.
         migrationBuilder.Sql("""
             IF OBJECT_ID(N'security.TenantIsolationPolicy', N'SP') IS NOT NULL
                 THROW 51000, 'TenantIsolationPolicy already exists. Review the existing policy before applying this migration.', 1;
@@ -18,19 +21,23 @@ public sealed class ApplyTenantRowLevelSecurity : Migration
                 THROW 51001, 'security.fn_tenant_access already exists. Review the existing function before applying this migration.', 1;
 
             IF SCHEMA_ID(N'security') IS NULL
-                EXEC(N'CREATE SCHEMA security');
+                EXEC(N'CREATE SCHEMA [security] AUTHORIZATION [dbo]');
+            """);
 
+        migrationBuilder.Sql("""
             EXEC(N'
-            CREATE FUNCTION security.fn_tenant_access(@tenant_id uniqueidentifier)
-            RETURNS TABLE WITH SCHEMABINDING
-            AS
-            RETURN
-            (
-                SELECT 1 AS access_result
-                WHERE @tenant_id =
-                    TRY_CONVERT(uniqueidentifier, SESSION_CONTEXT(N''tenant_id''))
-            )');
+                CREATE FUNCTION security.fn_tenant_access(@tenant_id uniqueidentifier)
+                RETURNS TABLE WITH SCHEMABINDING
+                AS
+                RETURN
+                (
+                    SELECT 1 AS access_result
+                    WHERE @tenant_id =
+                        TRY_CONVERT(uniqueidentifier, SESSION_CONTEXT(N''tenant_id''))
+                )');
+            """);
 
+        migrationBuilder.Sql("""
             CREATE SECURITY POLICY security.TenantIsolationPolicy
                 ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites,
                 ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites AFTER INSERT,
@@ -58,10 +65,14 @@ public sealed class ApplyTenantRowLevelSecurity : Migration
         migrationBuilder.Sql("""
             IF OBJECT_ID(N'security.TenantIsolationPolicy', N'SP') IS NOT NULL
                 DROP SECURITY POLICY security.TenantIsolationPolicy;
+            """);
 
+        migrationBuilder.Sql("""
             IF OBJECT_ID(N'security.fn_tenant_access', N'IF') IS NOT NULL
                 DROP FUNCTION security.fn_tenant_access;
+            """);
 
+        migrationBuilder.Sql("""
             IF SCHEMA_ID(N'security') IS NOT NULL
                AND NOT EXISTS
                (
@@ -69,7 +80,7 @@ public sealed class ApplyTenantRowLevelSecurity : Migration
                    FROM sys.objects
                    WHERE schema_id = SCHEMA_ID(N'security')
                )
-                DROP SCHEMA security;
+                EXEC(N'DROP SCHEMA [security]');
             """);
     }
 }

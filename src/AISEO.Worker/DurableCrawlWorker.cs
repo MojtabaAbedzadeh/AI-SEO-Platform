@@ -2,8 +2,6 @@ using System.Data;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using AISEO.Application.SeoScoring.Models;
-using AISEO.Application.SeoScoring.Services;
 using AISEO.Crawler.Http;
 using AISEO.Crawler.Parsing;
 using AISEO.Infrastructure.Persistence;
@@ -21,7 +19,6 @@ public sealed class DurableCrawlWorker(
     IServiceScopeFactory scopeFactory,
     SafeCrawlerHttpClient httpClient,
     HtmlPageParser parser,
-    SeoScoringService seoScoringService,
     IOptions<CrawlWorkerOptions> options,
     ILogger<DurableCrawlWorker> logger) : BackgroundService
 {
@@ -120,7 +117,6 @@ public sealed class DurableCrawlWorker(
 
             var html = Encoding.UTF8.GetString(fetch.Content);
             var analysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode);
-            var seoScore = seoScoringService.Score(CrawlSeoScoreMapper.FromAnalysis(analysis));
 
             await WithTenantConnectionAsync(
                 db,
@@ -129,7 +125,7 @@ public sealed class DurableCrawlWorker(
                 {
                     var pageResultId = await PersistPageResultAsync(
                         connection, tenantId, item, fetch.StatusCode, fetch.ContentType,
-                        analysis, seoScore, cancellationToken);
+                        analysis, cancellationToken);
                     if (pageResultId is null)
                     {
                         logger.LogWarning(
@@ -251,13 +247,9 @@ public sealed class DurableCrawlWorker(
         HttpStatusCode? statusCode,
         string? contentType,
         HtmlPageAnalysis analysis,
-        SeoScoreResult seoScore,
         CancellationToken cancellationToken)
     {
         var analysisJson = JsonSerializer.Serialize(analysis);
-        var seoScoreJson = JsonSerializer.Serialize(
-            seoScore,
-            new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var result = await ScalarAsync(connection, """
             DECLARE @pageResultId uniqueidentifier;
 
@@ -293,10 +285,6 @@ public sealed class DurableCrawlWorker(
                     internal_link_count = @internalLinkCount,
                     external_link_count = @externalLinkCount,
                     images_missing_alt_count = @imagesMissingAltCount,
-                    seo_score = @seoScore,
-                    seo_coverage_percent = @seoCoveragePercent,
-                    seo_scoring_version = @seoScoringVersion,
-                    seo_score_json = @seoScoreJson,
                     analysis_json = @analysisJson,
                     crawled_at = SYSUTCDATETIME()
                 WHERE id = @pageResultId;
@@ -309,7 +297,6 @@ public sealed class DurableCrawlWorker(
                         http_status, content_type, title, meta_description, canonical_url,
                         robots, language, word_count, h1_count, h2_count,
                         internal_link_count, external_link_count, images_missing_alt_count,
-                        seo_score, seo_coverage_percent, seo_scoring_version, seo_score_json,
                         analysis_json, crawled_at
                     )
                     VALUES
@@ -318,7 +305,6 @@ public sealed class DurableCrawlWorker(
                         @httpStatus, @contentType, @title, @metaDescription, @canonicalUrl,
                         @robots, @language, @wordCount, @h1Count, @h2Count,
                         @internalLinkCount, @externalLinkCount, @imagesMissingAltCount,
-                        @seoScore, @seoCoveragePercent, @seoScoringVersion, @seoScoreJson,
                         @analysisJson, SYSUTCDATETIME()
                     );
                 END;
@@ -349,10 +335,6 @@ public sealed class DurableCrawlWorker(
             ("@internalLinkCount", analysis.InternalLinkCount, DbType.Int32),
             ("@externalLinkCount", analysis.ExternalLinkCount, DbType.Int32),
             ("@imagesMissingAltCount", analysis.ImagesMissingAltCount, DbType.Int32),
-            ("@seoScore", seoScore.OverallScore.HasValue ? (object)seoScore.OverallScore.Value : DBNull.Value, DbType.Decimal),
-            ("@seoCoveragePercent", seoScore.CoveragePercent, DbType.Int32),
-            ("@seoScoringVersion", seoScore.ScoringVersion, DbType.String),
-            ("@seoScoreJson", seoScoreJson, DbType.String),
             ("@analysisJson", analysisJson, DbType.String));
 
         return result is Guid id ? id : null;

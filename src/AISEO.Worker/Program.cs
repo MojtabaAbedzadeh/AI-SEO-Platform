@@ -1,4 +1,3 @@
-using AISEO.Application.SeoScoring.Services;
 using AISEO.Crawler.Http;
 using AISEO.Crawler.Parsing;
 using AISEO.Crawler.Security;
@@ -22,7 +21,6 @@ builder.Services.AddSingleton<CrawlTargetValidator>();
 builder.Services.AddSingleton<IPinnedHttpMessageHandlerFactory, PinnedSocketsHttpMessageHandlerFactory>();
 builder.Services.AddSingleton<SafeCrawlerHttpClient>();
 builder.Services.AddSingleton<HtmlPageParser>();
-builder.Services.AddSingleton(SeoScoringService.CreateDefault());
 builder.Services.AddHostedService<DurableCrawlWorker>();
 
 await builder.Build().RunAsync();

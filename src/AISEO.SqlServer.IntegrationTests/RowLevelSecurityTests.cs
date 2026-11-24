@@ -77,8 +77,10 @@ public sealed class RowLevelSecurityTests
                     await seed.ExecuteNonQueryAsync();
                 }
 
+                // CREATE SCHEMA must be the only statement in its batch.
+                await ExecuteAsync(connection, "CREATE SCHEMA security;");
+
                 await ExecuteAsync(connection, """
-                    CREATE SCHEMA security;
                     EXEC(N'
                     CREATE FUNCTION security.fn_tenant_access(@tenant_id uniqueidentifier)
                     RETURNS TABLE WITH SCHEMABINDING

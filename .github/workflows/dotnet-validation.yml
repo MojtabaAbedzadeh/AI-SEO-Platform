@@ -13,6 +13,7 @@ on:
       - feature/crawl-frontier-core
       - feature/durable-crawl-queue
       - feature/sqlserver-tenant-rls
+      - test/real-migration-rls
   push:
     branches:
       - main

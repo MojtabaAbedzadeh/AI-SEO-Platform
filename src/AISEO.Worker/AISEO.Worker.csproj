@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../AISEO.Application/AISEO.Application.csproj" />
     <ProjectReference Include="../AISEO.Infrastructure/AISEO.Infrastructure.csproj" />
+    <ProjectReference Include="../AISEO.Crawler/AISEO.Crawler.csproj" />
   </ItemGroup>
 </Project>

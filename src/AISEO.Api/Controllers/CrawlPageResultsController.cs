@@ -307,7 +307,7 @@ public sealed class CrawlPageResultsController(
             """,
             tenantId, pageResultId,
             reader => new StructuredDataItem(
-                JsonDocument.Parse(reader.GetString(0)).RootElement.Clone(),
+                ParseJsonElement(reader.GetString(0)),
                 JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? Array.Empty<string>()),
             cancellationToken);
 
@@ -368,6 +368,12 @@ public sealed class CrawlPageResultsController(
         return new PageCollection<T>(
             (int)Math.Min(totalCount, int.MaxValue),
             items);
+    }
+
+    private static JsonElement ParseJsonElement(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
     }
 
     private static JsonElement? ReadJsonObject(string json, string? requiredProperty = null)

@@ -302,14 +302,14 @@ public sealed class DurableCrawlWorker(
             ("@resultId", Guid.NewGuid(), DbType.Guid),
             ("@siteId", item.SiteId, DbType.Guid),
             ("@requestedUrl", item.Url, DbType.String),
-            ("@finalUrl", analysis.RequestedUrl, DbType.String),
+            ("@finalUrl", Limit(analysis.RequestedUrl, 2048), DbType.String),
             ("@httpStatus", statusCode.HasValue ? (object)(int)statusCode.Value : DBNull.Value, DbType.Int32),
             ("@contentType", contentType is null ? DBNull.Value : contentType, DbType.String),
             ("@title", analysis.Title, DbType.String),
             ("@metaDescription", analysis.MetaDescription, DbType.String),
-            ("@canonicalUrl", analysis.CanonicalUrl, DbType.String),
-            ("@robots", analysis.Robots, DbType.String),
-            ("@language", analysis.Language, DbType.String),
+            ("@canonicalUrl", Limit(analysis.CanonicalUrl, 2048), DbType.String),
+            ("@robots", Limit(analysis.Robots, 500), DbType.String),
+            ("@language", Limit(analysis.Language, 32), DbType.String),
             ("@wordCount", analysis.WordCount, DbType.Int32),
             ("@h1Count", analysis.H1Count, DbType.Int32),
             ("@h2Count", analysis.H2Count, DbType.Int32),
@@ -341,7 +341,8 @@ public sealed class DurableCrawlWorker(
             if (currentCount >= _options.MaxPagesPerSite)
                 break;
             if (!link.IsInternal || link.IsNoFollow ||
-                !Uri.TryCreate(sourceUri, link.Url, out var target))
+                !Uri.TryCreate(sourceUri, link.Url, out var target) ||
+                target.AbsoluteUri.Length > 2048)
                 continue;
 
             var normalizedUrl = NormalizeUrl(target);
@@ -516,6 +517,9 @@ public sealed class DurableCrawlWorker(
         parameter.Value = value;
         command.Parameters.Add(parameter);
     }
+
+    private static string Limit(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
 
     private static string NormalizeUrl(Uri uri)
     {

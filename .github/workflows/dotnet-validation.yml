@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dotnet-validation-\${{ github.workflow }}-\${{ github.ref }}
+  group: dotnet-validation-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -91,12 +91,12 @@ jobs:
         shell: bash
         run: |
           mapfile -t test_projects < <(find src -type f \( -name '*Tests.csproj' -o -name '*.Tests.csproj' \) | sort)
-          if [ "\${#test_projects[@]}" -eq 0 ]; then
+          if [ "${#test_projects[@]}" -eq 0 ]; then
             echo "::warning::No automated test projects found under src/. Build validation passed, but test coverage is not established."
             exit 0
           fi
 
-          for project in "\${test_projects[@]}"; do
-            echo "Running tests in \${project}"
-            dotnet test "\${project}" --configuration Release
+          for project in "${test_projects[@]}"; do
+            echo "Running tests in ${project}"
+            dotnet test "${project}" --configuration Release
           done

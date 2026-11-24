@@ -1,0 +1,107 @@
+using AISEO.Domain.Entities;
+using AISEO.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace AISEO.Infrastructure.Tests;
+
+public sealed class CrawlQueueModelTests
+{
+    [Fact]
+    public void CrawlQueueEntryMapsToTenantScopedTableWithClaimIndexes()
+    {
+        var tenantContext = new TenantContext();
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        using var db = new AppDbContext(options, tenantContext);
+        var entity = db.Model.FindEntityType(typeof(CrawlQueueEntry));
+
+        Assert.NotNull(entity);
+        Assert.Equal("crawl_queue", entity!.GetTableName());
+        Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.TenantId)));
+        Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.SiteId)));
+        Assert.Contains(entity.GetIndexes(), index =>
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlQueueEntry.SiteId),
+                    nameof(CrawlQueueEntry.NormalizedUrl)
+                }) && index.IsUnique);
+        Assert.Contains(entity.GetIndexes(), index =>
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlQueueEntry.TenantId),
+                    nameof(CrawlQueueEntry.Status),
+                    nameof(CrawlQueueEntry.AvailableAt)
+                }));
+    }
+
+    [Fact]
+    public async Task CrawlQueueQueryFilterReturnsOnlyCurrentTenantEntries()
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var siteA = Guid.NewGuid();
+        var siteB = Guid.NewGuid();
+        var tenantContext = new TenantContext();
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        await using (var seed = new AppDbContext(options, tenantContext))
+        {
+            seed.CrawlQueueEntries.AddRange(
+                new CrawlQueueEntry
+                {
+                    TenantId = tenantA,
+                    SiteId = siteA,
+                    Url = "https://a.example/",
+                    NormalizedUrl = "https://a.example/"
+                },
+                new CrawlQueueEntry
+                {
+                    TenantId = tenantB,
+                    SiteId = siteB,
+                    Url = "https://b.example/",
+                    NormalizedUrl = "https://b.example/"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        tenantContext.Set(tenantA);
+        await using var scoped = new AppDbContext(options, tenantContext);
+
+        var visible = await scoped.CrawlQueueEntries.ToListAsync();
+
+        Assert.Single(visible);
+        Assert.Equal(tenantA, visible[0].TenantId);
+    }
+
+    [Fact]
+    public async Task CrawlQueueIsInvisibleWithoutValidatedTenantContext()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenantContext = new TenantContext();
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        await using (var seed = new AppDbContext(options, tenantContext))
+        {
+            seed.CrawlQueueEntries.Add(new CrawlQueueEntry
+            {
+                TenantId = tenantId,
+                SiteId = Guid.NewGuid(),
+                Url = "https://example.com/",
+                NormalizedUrl = "https://example.com/"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var unscoped = new AppDbContext(options, tenantContext);
+        Assert.Empty(await unscoped.CrawlQueueEntries.ToListAsync());
+    }
+}

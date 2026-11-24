@@ -63,7 +63,7 @@ public sealed class RealMigrationRlsTests
                 WHERE name = N'TenantIsolationPolicy' AND is_enabled = 1;
                 """));
 
-            Assert.Equal(20, await ScalarIntAsync(connection, """
+            Assert.Equal(45, await ScalarIntAsync(connection, """
                 SELECT COUNT(*)
                 FROM sys.security_predicates AS p
                 INNER JOIN sys.security_policies AS sp
@@ -71,7 +71,7 @@ public sealed class RealMigrationRlsTests
                 WHERE sp.name = N'TenantIsolationPolicy';
                 """));
 
-            Assert.Equal(4, await ScalarIntAsync(connection, """
+            Assert.Equal(9, await ScalarIntAsync(connection, """
                 SELECT COUNT(DISTINCT p.target_object_id)
                 FROM sys.security_predicates AS p
                 INNER JOIN sys.security_policies AS sp
@@ -102,21 +102,47 @@ public sealed class RealMigrationRlsTests
 
             await SetTenantAsync(connection, tenantA);
             var queueA = await InsertTenantDataAsync(connection, tenantA, siteA, "a");
-            await InsertPageResultAsync(connection, tenantA, siteA, queueA, "a");
+            var pageResultA = await InsertPageResultAsync(connection, tenantA, siteA, queueA, "a");
+            await InsertNormalizedPageDataAsync(connection, tenantA, pageResultA, "a");
 
             await SetTenantAsync(connection, tenantB);
             var queueB = await InsertTenantDataAsync(connection, tenantB, siteB, "b");
-            await InsertPageResultAsync(connection, tenantB, siteB, queueB, "b");
+            var pageResultB = await InsertPageResultAsync(connection, tenantB, siteB, queueB, "b");
+            await InsertNormalizedPageDataAsync(connection, tenantB, pageResultB, "b");
 
             await SetTenantAsync(connection, tenantA);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.sites;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.licenses;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_headings;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_links;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_images;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_alternate_languages;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
 
             await SetTenantAsync(connection, tenantB);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_headings;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_links;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_images;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_alternate_languages;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
             await SetTenantAsync(connection, tenantA);
+
+            await using (var crossTenantHeadingInsert = connection.CreateCommand())
+            {
+                crossTenantHeadingInsert.CommandText = """
+                    INSERT dbo.crawl_page_headings
+                        (id, tenant_id, page_result_id, position, level, heading_text)
+                    VALUES
+                        (@id, @tenantB, @pageResultB, 0, N'H1', N'blocked');
+                    """;
+                crossTenantHeadingInsert.Parameters.AddWithValue("@id", Guid.NewGuid());
+                crossTenantHeadingInsert.Parameters.AddWithValue("@tenantB", tenantB);
+                crossTenantHeadingInsert.Parameters.AddWithValue("@pageResultB", pageResultB);
+                await Assert.ThrowsAsync<SqlException>(() => crossTenantHeadingInsert.ExecuteNonQueryAsync());
+            }
 
             await using (var crossTenantResultInsert = connection.CreateCommand())
             {
@@ -174,6 +200,11 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.licenses;"));
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue;"));
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
+            Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_headings;"));
+            Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_links;"));
+            Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_images;"));
+            Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_alternate_languages;"));
+            Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
 
             // Verify SqlClient's pooled logical connection reset does not carry
             // a previous request's tenant context to the next borrower.
@@ -192,19 +223,27 @@ public sealed class RealMigrationRlsTests
                 Assert.Null(leakedTenant);
             }
 
-            // Exercise the real Down migration and ensure only the page-result
-            // table's five predicates are removed, leaving the original policy intact.
+            // Roll back only the normalized child-data migration. The page result
+            // table and its five predicates must remain in place.
             await using (var rollbackDb = new AppDbContext(options, new TenantContext()))
             {
                 await rollbackDb.Database.MigrateAsync(
-                    "20261124140000_ApplyTenantRowLevelSecurity");
+                    "20261124150000_AddCrawlPageResults");
             }
 
             Assert.Equal(0, await ScalarIntAsync(connection, """
                 SELECT COUNT(*) FROM sys.tables
+                WHERE name IN
+                (
+                    N'crawl_page_headings', N'crawl_page_links', N'crawl_page_images',
+                    N'crawl_page_alternate_languages', N'crawl_page_structured_data'
+                ) AND schema_id = SCHEMA_ID(N'dbo');
+                """));
+            Assert.Equal(1, await ScalarIntAsync(connection, """
+                SELECT COUNT(*) FROM sys.tables
                 WHERE name = N'crawl_page_results' AND schema_id = SCHEMA_ID(N'dbo');
                 """));
-            Assert.Equal(15, await ScalarIntAsync(connection, """
+            Assert.Equal(20, await ScalarIntAsync(connection, """
                 SELECT COUNT(*)
                 FROM sys.security_predicates AS p
                 INNER JOIN sys.security_policies AS sp
@@ -278,13 +317,14 @@ public sealed class RealMigrationRlsTests
         return queueId;
     }
 
-    private static async Task InsertPageResultAsync(
+    private static async Task<Guid> InsertPageResultAsync(
         SqlConnection connection,
         Guid tenantId,
         Guid siteId,
         Guid queueId,
         string suffix)
     {
+        var pageResultId = Guid.NewGuid();
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT dbo.crawl_page_results
@@ -303,12 +343,58 @@ public sealed class RealMigrationRlsTests
                 N'{}', SYSUTCDATETIME()
             );
             """;
-        command.Parameters.AddWithValue("@id", Guid.NewGuid());
+        command.Parameters.AddWithValue("@id", pageResultId);
         command.Parameters.AddWithValue("@tenantId", tenantId);
         command.Parameters.AddWithValue("@siteId", siteId);
         command.Parameters.AddWithValue("@queueId", queueId);
         command.Parameters.AddWithValue("@url", $"https://{suffix}.example/");
         command.Parameters.AddWithValue("@title", $"Page {suffix}");
+        await command.ExecuteNonQueryAsync();
+        return pageResultId;
+    }
+
+    private static async Task InsertNormalizedPageDataAsync(
+        SqlConnection connection,
+        Guid tenantId,
+        Guid pageResultId,
+        string suffix)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT dbo.crawl_page_headings
+                (id, tenant_id, page_result_id, position, level, heading_text)
+            VALUES
+                (@headingId, @tenantId, @pageResultId, 0, N'H1', @headingText);
+
+            INSERT dbo.crawl_page_links
+                (id, tenant_id, page_result_id, position, url, anchor_text, rel, is_internal, is_nofollow)
+            VALUES
+                (@linkId, @tenantId, @pageResultId, 0, @url, N'Example', N'', 1, 0);
+
+            INSERT dbo.crawl_page_images
+                (id, tenant_id, page_result_id, position, url, alt_text, has_alt_attribute)
+            VALUES
+                (@imageId, @tenantId, @pageResultId, 0, @url, N'Example image', 1);
+
+            INSERT dbo.crawl_page_alternate_languages
+                (id, tenant_id, page_result_id, position, language, url)
+            VALUES
+                (@alternateId, @tenantId, @pageResultId, 0, N'en', @url);
+
+            INSERT dbo.crawl_page_structured_data
+                (id, tenant_id, page_result_id, position, json_ld, types_json)
+            VALUES
+                (@structuredId, @tenantId, @pageResultId, 0, N'{"@type":"WebSite"}', N'["WebSite"]');
+            """;
+        command.Parameters.AddWithValue("@headingId", Guid.NewGuid());
+        command.Parameters.AddWithValue("@linkId", Guid.NewGuid());
+        command.Parameters.AddWithValue("@imageId", Guid.NewGuid());
+        command.Parameters.AddWithValue("@alternateId", Guid.NewGuid());
+        command.Parameters.AddWithValue("@structuredId", Guid.NewGuid());
+        command.Parameters.AddWithValue("@tenantId", tenantId);
+        command.Parameters.AddWithValue("@pageResultId", pageResultId);
+        command.Parameters.AddWithValue("@headingText", $"Heading {suffix}");
+        command.Parameters.AddWithValue("@url", $"https://{suffix}.example/resource");
         await command.ExecuteNonQueryAsync();
     }
 

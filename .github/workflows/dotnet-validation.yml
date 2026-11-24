@@ -15,6 +15,7 @@ on:
       - feature/sqlserver-tenant-rls
       - test/real-migration-rls
       - feature/durable-crawl-worker
+      - feature/seo-scoring-core
   push:
     branches:
       - main
@@ -24,6 +25,7 @@ on:
       - feature/crawler-pinned-http-transport
       - feature/html-page-analysis
       - feature/durable-crawl-worker
+      - feature/seo-scoring-core
 
 permissions:
   contents: read
@@ -81,6 +83,9 @@ jobs:
 
       - name: Build Worker
         run: dotnet build src/AISEO.Worker/AISEO.Worker.csproj --configuration Release --no-restore
+
+      - name: Build solution
+        run: dotnet build AISEO.sln --configuration Release
 
       - name: Run automated tests when test projects exist
         shell: bash

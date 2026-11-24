@@ -1,0 +1,62 @@
+name: .NET validation
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feature/tenant-security-hardening
+      - feature/stage-0-stabilization
+  push:
+    branches:
+      - main
+      - feature/tenant-security-hardening
+      - feature/stage-0-stabilization
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Restore and build (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Show SDK version
+        run: dotnet --info
+
+      - name: Restore API
+        run: dotnet restore src/AISEO.Api/AISEO.Api.csproj
+
+      - name: Build API
+        run: dotnet build src/AISEO.Api/AISEO.Api.csproj --configuration Release --no-restore
+
+      - name: Restore Worker
+        run: dotnet restore src/AISEO.Worker/AISEO.Worker.csproj
+
+      - name: Build Worker
+        run: dotnet build src/AISEO.Worker/AISEO.Worker.csproj --configuration Release --no-restore
+
+      - name: Run automated tests when test projects exist
+        shell: bash
+        run: |
+          mapfile -t test_projects < <(find src -type f \( -name '*Tests.csproj' -o -name '*.Tests.csproj' \) | sort)
+          if [ "${#test_projects[@]}" -eq 0 ]; then
+            echo "::warning::No automated test projects found under src/. Build validation passed, but test coverage is not established."
+            exit 0
+          fi
+
+          for project in "${test_projects[@]}"; do
+            echo "Running tests in ${project}"
+            dotnet test "${project}" --configuration Release
+          done

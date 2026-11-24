@@ -10,6 +10,7 @@ on:
       - feature/crawler-pinned-http-transport
       - feature/html-page-analysis
       - feature/html-structured-data
+      - feature/crawl-frontier-core
   push:
     branches:
       - main

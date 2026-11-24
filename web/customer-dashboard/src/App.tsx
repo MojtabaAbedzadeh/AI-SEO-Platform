@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   Activity, AlertCircle, ArrowDownLeft, ArrowUpLeft, BarChart3, Check,
-  ChevronDown, CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
+  CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
   Menu, Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, X, Zap
 } from "lucide-react";
 import { addSite, crawlSite, currentUser, listPages, listSites, pageDetail, signIn } from "./lib/api";
@@ -194,14 +194,14 @@ export default function App() {
     <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
       <div className="sidebar-brand"><div className="brand-mark"><Sparkles size={21} /></div><div><b>AI SEO</b><small>PLATFORM</small></div><button className="icon close-menu" onClick={() => setMobileMenu(false)}><X size={18} /></button></div>
       <span className="side-caption">فضای کاری</span>
-      <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><ChevronDown size={15} /></div>
+      <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><select className="tenant-switch" aria-label="انتخاب فضای کاری" value={session.activeTenantId} onChange={(event) => { setSiteId(""); setPageResult(null); setAuth({ ...session, activeTenantId: event.target.value }); }}>{session.tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       <span className="side-caption nav-label">منوی اصلی</span>
       <nav>{tabs.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (tab === item.id ? "active" : "")} onClick={() => { setTab(item.id); setMobileMenu(false); }}><Icon size={18} /><span>{item.label}</span>{item.id === "issues" && issues.length > 0 && <small>{issues.length.toLocaleString("fa-IR")}</small>}</button>; })}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18} /><b>نیاز به راهنمایی دارید؟</b><p>برای راهنمایی درباره گزارش‌ها با پشتیبانی در ارتباط باشید.</p><a href="mailto:support@example.com">ارتباط با پشتیبانی ↖</a></div><button className="profile" onClick={logout}><span>{session.user.displayName.slice(0, 1)}</span><div><b>{session.user.displayName}</b><small>{session.user.email}</small></div><LogOut size={16} /></button></div>
+      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18} /><b>نیاز به راهنمایی دارید؟</b><p>برای راهنمایی درباره گزارش‌ها با پشتیبانی در ارتباط باشید.</p><small className="support-soon">بخش پشتیبانی به‌زودی فعال می‌شود</small></div><button className="profile" onClick={logout}><span>{session.user.displayName.slice(0, 1)}</span><div><b>{session.user.displayName}</b><small>{session.user.email}</small></div><LogOut size={16} /></button></div>
     </aside>
 
     <main className="main">
-      <header className="topbar"><div className="top-title"><button className="icon mobile-trigger" onClick={() => setMobileMenu(true)}><Menu size={20} /></button><div><small>فضای کاری / پنل مشتری</small><h1>{titles[tab]}</h1></div></div><div className="top-user"><span className="online"><i /> اتصال پنل</span><span className="avatar">{session.user.displayName.slice(0, 1)}</span><b>{session.user.displayName}</b></div></header>
+      <header className="topbar"><div className="top-title"><button className="icon mobile-trigger" onClick={() => setMobileMenu(true)}><Menu size={20} /></button><div><small>فضای کاری / پنل مشتری</small><h1>{titles[tab]}</h1></div></div><div className="top-user"><span className="online">فضای کاری مشتری</span><span className="avatar">{session.user.displayName.slice(0, 1)}</span><b>{session.user.displayName}</b></div></header>
       <div className="content">
         {error && <div className="notice"><AlertCircle size={16} />{error}<button onClick={() => setRefresh((v) => v + 1)}>تلاش مجدد</button></div>}
         {tab === "overview" && <>

@@ -1,0 +1,262 @@
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Activity, AlertCircle, ArrowDownLeft, ArrowUpLeft, BarChart3, Check,
+  ChevronDown, CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
+  Menu, Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, X, Zap
+} from "lucide-react";
+import { addSite, crawlSite, currentUser, listPages, listSites, pageDetail, signIn } from "./lib/api";
+import type { Issue, Page, PageDetail, Session, Site } from "./types";
+
+type Tab = "overview" | "sites" | "pages" | "issues" | "settings";
+const STORAGE_KEY = "aiseo.customer.session";
+const tabs: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
+  { id: "overview", label: "نمای کلی", icon: LayoutDashboard },
+  { id: "sites", label: "وب‌سایت‌های من", icon: Globe2 },
+  { id: "pages", label: "تحلیل صفحات", icon: BarChart3 },
+  { id: "issues", label: "مشکلات سئو", icon: AlertCircle },
+  { id: "settings", label: "تنظیمات حساب", icon: Settings }
+];
+const titles: Record<Tab, string> = {
+  overview: "نمای کلی", sites: "وب‌سایت‌های من", pages: "تحلیل صفحات",
+  issues: "مشکلات سئو", settings: "تنظیمات حساب"
+};
+function readSession(): Session | null {
+  try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) as Session : null; }
+  catch { return null; }
+}
+function storeSession(value: Session | null) {
+  if (value) localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+  else localStorage.removeItem(STORAGE_KEY);
+}
+function dateText(value?: string) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("fa-IR", {
+    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+  }).format(date);
+}
+function scoreText(value: number | null | undefined) {
+  return value == null ? "—" : Math.round(value).toLocaleString("fa-IR");
+}
+function statusText(value: string) {
+  return ({ active: "فعال", pending: "در انتظار بررسی", archived: "بایگانی‌شده", paused: "متوقف" } as Record<string, string>)[value] ?? value;
+}
+function severityText(value: string | number) {
+  return ({ "0": "اطلاعاتی", "1": "کم", "2": "متوسط", "3": "زیاد", "4": "بحرانی", info: "اطلاعاتی", low: "کم", medium: "متوسط", high: "زیاد", critical: "بحرانی" } as Record<string, string>)[String(value).toLowerCase()] ?? "بررسی";
+}
+function severityClass(value: string | number) {
+  const key = String(value).toLowerCase();
+  if (key === "4" || key === "critical") return "critical";
+  if (key === "3" || key === "high") return "high";
+  if (key === "2" || key === "medium") return "medium";
+  if (key === "1" || key === "low") return "low";
+  return "info";
+}
+function issuesFrom(pages: Page[]) {
+  return pages.flatMap((page) => {
+    const data = page.seoScoreDetails;
+    const rows = data?.issues ?? data?.Issues;
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row) => ({ ...(row as Issue), pageTitle: page.title || page.finalUrl }));
+  });
+}
+
+function Login({ onSubmit }: { onSubmit: (email: string, password: string) => Promise<void> }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try { await onSubmit(email, password); }
+    catch (err) { setError(err instanceof Error ? err.message : "ورود انجام نشد."); }
+    finally { setBusy(false); }
+  }
+  return <main className="login">
+    <section className="login-art"><div className="brand"><Sparkles size={22} /><b>AI SEO</b><small>PLATFORM</small></div><span className="kicker">AI-POWERED SEO WORKSPACE</span><h1>سئوی سایتت را<br />هوشمندانه مدیریت کن.</h1><p>از خزش صفحات تا شناسایی مشکلات و پایش کیفیت سئو، همه‌چیز در یک فضای یکپارچه.</p><div className="feature"><ShieldCheck size={18} /> گزارش‌های مبتنی بر داده واقعی</div><div className="feature"><Zap size={18} /> تحلیل سریع و قابل پیگیری</div></section>
+    <section className="login-side"><form className="login-card" onSubmit={submit}><div className="brand-mark"><Sparkles size={22} /></div><span className="kicker">خوش آمدید</span><h2>ورود به حساب کاربری</h2><p>برای مشاهده گزارش سایت‌ها وارد فضای کاری خود شوید.</p><label>ایمیل</label><input type="email" dir="ltr" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" /><label>رمز عبور</label><input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="رمز عبور خود را وارد کنید" />{error && <div className="error"><AlertCircle size={15} />{error}</div>}<button className="primary wide" disabled={busy}>{busy && <RefreshCw className="spin" size={16} />}{busy ? "در حال ورود..." : "ورود به پنل"}</button><small className="login-help"><CircleHelp size={14} /> ثبت‌نام عمومی در Production غیرفعال است. برای دریافت حساب با مدیر سامانه تماس بگیرید.</small></form></section>
+  </main>;
+}
+
+function Empty({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+  return <div className="empty"><div className="empty-icon"><Search size={22} /></div><b>{title}</b><p>{description}</p>{action}</div>;
+}
+function Metric({ icon, label, value, note, color }: { icon: ReactNode; label: string; value: string; note: string; color: string }) {
+  return <div className="metric"><div className={"metric-icon " + color}>{icon}</div><span>{label}</span><strong>{value}</strong><small>{note}</small></div>;
+}
+function Score({ value }: { value: number | null }) {
+  if (value == null) return <span className="score empty-score">ارزیابی نشده</span>;
+  return <span className={"score " + (value >= 80 ? "good" : value >= 60 ? "warn" : "bad")}>{scoreText(value)} از ۱۰۰</span>;
+}
+function PageTable({ pages, open }: { pages: Page[]; open: (id: string) => void }) {
+  return <div className="table-scroll"><table><thead><tr><th>صفحه</th><th>کد پاسخ</th><th>کلمات</th><th>امتیاز</th><th>پوشش</th><th>آخرین خزش</th></tr></thead><tbody>{pages.map((page) => <tr key={page.id}><td><button className="page-link" onClick={() => open(page.id)}><b>{page.title || "بدون عنوان"}</b><small>{page.finalUrl}</small></button></td><td>{page.httpStatus ?? "—"}</td><td>{page.wordCount.toLocaleString("fa-IR")}</td><td><Score value={page.seoScore} /></td><td>{page.seoCoveragePercent.toLocaleString("fa-IR")}٪</td><td>{dateText(page.crawledAt)}</td></tr>)}</tbody></table></div>;
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(readSession);
+  const [tab, setTab] = useState<Tab>("overview");
+  const [sites, setSites] = useState<Site[]>([]);
+  const [siteId, setSiteId] = useState("");
+  const [pageResult, setPageResult] = useState<Awaited<ReturnType<typeof listPages>> | null>(null);
+  const [busySites, setBusySites] = useState(false);
+  const [busyPages, setBusyPages] = useState(false);
+  const [busyCrawl, setBusyCrawl] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
+  const [detail, setDetail] = useState<PageDetail | null>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [mobileMenu, setMobileMenu] = useState(false);
+
+  const pages = pageResult?.items ?? [];
+  const issues = useMemo(() => issuesFrom(pages), [pages]);
+  const scored = pages.filter((page) => page.seoScore != null);
+  const average = scored.length ? scored.reduce((sum, page) => sum + (page.seoScore ?? 0), 0) / scored.length : null;
+  const coverage = scored.length ? scored.reduce((sum, page) => sum + page.seoCoveragePercent, 0) / scored.length : null;
+  const selectedSite = sites.find((site) => site.id === siteId) ?? null;
+  const tenant = session?.tenants.find((item) => item.id === session.activeTenantId);
+
+  function setAuth(next: Session | null) { setSession(next); storeSession(next); }
+  async function handleLogin(email: string, password: string) {
+    const next = await signIn(email, password);
+    if (!next.activeTenantId) throw new Error("برای این حساب فضای کاری فعالی پیدا نشد.");
+    setAuth(next);
+  }
+  function logout() { setAuth(null); setSites([]); setPageResult(null); setTab("overview"); }
+
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    let live = true;
+    currentUser(session).then((profile) => {
+      if (!live) return;
+      const active = profile.tenants.some((item) => item.id === session.activeTenantId) ? session.activeTenantId : (profile.tenants[0]?.id ?? "");
+      setAuth({ ...session, user: profile.user, tenants: profile.tenants, activeTenantId: active });
+    }).catch(() => { if (live) logout(); });
+    return () => { live = false; };
+  }, [session?.accessToken]);
+
+  useEffect(() => {
+    if (!session?.accessToken || !session.activeTenantId) return;
+    let live = true; setBusySites(true); setError("");
+    listSites(session).then((items) => {
+      if (!live) return;
+      setSites(items);
+      setSiteId((old) => items.some((item) => item.id === old) ? old : (items[0]?.id ?? ""));
+    }).catch((err) => { if (live) setError(err instanceof Error ? err.message : "دریافت سایت‌ها ناموفق بود."); })
+      .finally(() => { if (live) setBusySites(false); });
+    return () => { live = false; };
+  }, [session?.accessToken, session?.activeTenantId, refresh]);
+
+  useEffect(() => {
+    if (!session?.accessToken || !session.activeTenantId || !siteId) { setPageResult(null); return; }
+    let live = true; setBusyPages(true);
+    listPages(session, siteId).then((data) => { if (live) setPageResult(data); })
+      .catch((err) => { if (live) setToast(err instanceof Error ? err.message : "دریافت صفحات ناموفق بود."); })
+      .finally(() => { if (live) setBusyPages(false); });
+    return () => { live = false; };
+  }, [session?.accessToken, session?.activeTenantId, siteId, refresh]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  async function createWebsite(input: { name: string; url: string }) {
+    if (!session) return;
+    const site = await addSite(session, input);
+    setSites((old) => [site, ...old]); setSiteId(site.id); setAddOpen(false); setTab("sites");
+    setToast("وب‌سایت با موفقیت ثبت شد.");
+  }
+  async function requestCrawl(id: string) {
+    if (!session) return;
+    setBusyCrawl(id);
+    try {
+      const result = await crawlSite(session, id);
+      setToast(result.duplicate ? "درخواست خزش این سایت از قبل در صف قرار دارد." : "درخواست خزش ثبت شد و در صف پردازش قرار گرفت.");
+      setRefresh((value) => value + 1);
+    } catch (err) { setToast(err instanceof Error ? err.message : "ثبت درخواست خزش ناموفق بود."); }
+    finally { setBusyCrawl(""); }
+  }
+  async function openPage(id: string) {
+    if (!session || !siteId) return;
+    setDetailBusy(true);
+    try { setDetail(await pageDetail(session, siteId, id)); }
+    catch (err) { setToast(err instanceof Error ? err.message : "دریافت جزئیات صفحه ناموفق بود."); }
+    finally { setDetailBusy(false); }
+  }
+
+  if (!session) return <Login onSubmit={handleLogin} />;
+
+  return <div className="layout">
+    {mobileMenu && <button className="backdrop" onClick={() => setMobileMenu(false)} aria-label="بستن منو" />}
+    <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
+      <div className="sidebar-brand"><div className="brand-mark"><Sparkles size={21} /></div><div><b>AI SEO</b><small>PLATFORM</small></div><button className="icon close-menu" onClick={() => setMobileMenu(false)}><X size={18} /></button></div>
+      <span className="side-caption">فضای کاری</span>
+      <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><ChevronDown size={15} /></div>
+      <span className="side-caption nav-label">منوی اصلی</span>
+      <nav>{tabs.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (tab === item.id ? "active" : "")} onClick={() => { setTab(item.id); setMobileMenu(false); }}><Icon size={18} /><span>{item.label}</span>{item.id === "issues" && issues.length > 0 && <small>{issues.length.toLocaleString("fa-IR")}</small>}</button>; })}</nav>
+      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18} /><b>نیاز به راهنمایی دارید؟</b><p>برای راهنمایی درباره گزارش‌ها با پشتیبانی در ارتباط باشید.</p><a href="mailto:support@example.com">ارتباط با پشتیبانی ↖</a></div><button className="profile" onClick={logout}><span>{session.user.displayName.slice(0, 1)}</span><div><b>{session.user.displayName}</b><small>{session.user.email}</small></div><LogOut size={16} /></button></div>
+    </aside>
+
+    <main className="main">
+      <header className="topbar"><div className="top-title"><button className="icon mobile-trigger" onClick={() => setMobileMenu(true)}><Menu size={20} /></button><div><small>فضای کاری / پنل مشتری</small><h1>{titles[tab]}</h1></div></div><div className="top-user"><span className="online"><i /> اتصال پنل</span><span className="avatar">{session.user.displayName.slice(0, 1)}</span><b>{session.user.displayName}</b></div></header>
+      <div className="content">
+        {error && <div className="notice"><AlertCircle size={16} />{error}<button onClick={() => setRefresh((v) => v + 1)}>تلاش مجدد</button></div>}
+        {tab === "overview" && <>
+          <section className="welcome"><div><span className="kicker">داشبورد هوشمند سئو</span><h2>سلام {session.user.displayName}، خوش آمدید 👋</h2><p>وضعیت وب‌سایت‌ها و آخرین نتایج تحلیل سئو را از اینجا دنبال کنید.</p></div><button className="primary" onClick={() => setAddOpen(true)}><Plus size={17} /> افزودن وب‌سایت</button></section>
+          {!sites.length && !busySites ? <section className="panel first-site"><div className="first-icon"><Globe2 size={36} /></div><div><span className="kicker">شروع کار</span><h3>اولین وب‌سایتت را ثبت کن</h3><p>آدرس سایت را وارد کن تا بتوانیم صفحات آن را بخزیم و گزارش سئوی داخلی را بسازیم.</p><button className="primary" onClick={() => setAddOpen(true)}><Plus size={16} /> ثبت اولین وب‌سایت</button></div></section> : <>
+            <section className="metrics">
+              <Metric icon={<Globe2 size={19} />} label="وب‌سایت‌های ثبت‌شده" value={sites.length.toLocaleString("fa-IR")} note="در فضای کاری شما" color="blue" />
+              <Metric icon={<Activity size={19} />} label="صفحات ذخیره‌شده" value={(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} note={selectedSite?.name ?? "سایت انتخاب‌شده"} color="violet" />
+              <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "از صفحات دریافت‌شده"} color="green" />
+              <Metric icon={<AlertCircle size={19} />} label="موارد شناسایی‌شده" value={issues.length.toLocaleString("fa-IR")} note="در صفحات بارگذاری‌شده" color="orange" />
+            </section>
+            <section className="columns">
+              <div className="panel">
+                <div className="panel-head"><div><h3>وضعیت تحلیل سایت</h3><p>یک وب‌سایت را برای مشاهده گزارش انتخاب کنید.</p></div><BarChart3 size={20} /></div>
+                <div className="select-row"><select value={siteId} onChange={(e) => setSiteId(e.target.value)}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
+                <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین فقط بر اساس صفحات دریافت‌شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
+                <div className="panel-actions"><button className="primary" disabled={!selectedSite || busyCrawl === selectedSite.id} onClick={() => selectedSite && requestCrawl(selectedSite.id)}>{busyCrawl === selectedSite?.id ? <RefreshCw className="spin" size={15} /> : <Zap size={15} />} شروع خزش سایت</button><button className="link-button" onClick={() => setTab("pages")}>مشاهده صفحات <ArrowDownLeft size={15} /></button></div>
+              </div>
+              <div className="panel">
+                <div className="panel-head"><div><h3>وب‌سایت‌های شما</h3><p>مدیریت سریع سایت‌های ثبت‌شده</p></div><button className="icon" onClick={() => setTab("sites")}><ArrowUpLeft size={17} /></button></div>
+                {sites.slice(0, 4).map((site) => <button className="quick-site" key={site.id} onClick={() => setSiteId(site.id)}><span className="site-symbol"><Globe2 size={17} /></span><span className="site-copy"><b>{site.name}</b><small>{site.normalizedDomain}</small></span><i className={"status " + site.status}>{statusText(site.status)}</i></button>)}
+                <button className="all-link" onClick={() => setTab("sites")}>مدیریت همه وب‌سایت‌ها <ArrowDownLeft size={14} /></button>
+              </div>
+            </section>
+            <section className="panel"><div className="panel-head"><div><h3>آخرین صفحات تحلیل‌شده</h3><p>آخرین نتایج ذخیره‌شده برای سایت انتخاب‌شده</p></div><button className="link-button" onClick={() => setTab("pages")}>همه صفحات <ArrowDownLeft size={14} /></button></div>{busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت اطلاعات...</div> : pages.length ? <PageTable pages={pages.slice(0, 5)} open={openPage} /> : <Empty title="هنوز صفحه‌ای تحلیل نشده است" description="با شروع خزش، نتایج صفحات در این قسمت نمایش داده می‌شوند." />}</section>
+          </>}
+        </>}
+        {tab === "sites" && <><section className="section-heading"><div><span className="kicker">مدیریت دارایی‌ها</span><h2>وب‌سایت‌های متصل</h2><p>سایت‌های فضای کاری خود را مدیریت و برای آن‌ها درخواست خزش ثبت کنید.</p></div><button className="primary" onClick={() => setAddOpen(true)}><Plus size={16} /> افزودن وب‌سایت</button></section>{busySites ? <div className="panel loading">در حال دریافت سایت‌ها...</div> : sites.length ? <div className="site-grid">{sites.map((site) => <article className="site-card" key={site.id}><div className="site-card-top"><span className="site-symbol large"><Globe2 size={20} /></span><i className={"status " + site.status}>{statusText(site.status)}</i></div><h3>{site.name}</h3><a href={site.canonicalUrl} target="_blank" rel="noreferrer" dir="ltr">{site.normalizedDomain} <ExternalLink size={12} /></a><div className="site-meta"><span>CMS</span><b>WordPress</b><span>تاریخ ثبت</span><b>{dateText(site.createdAt)}</b></div><div className="site-buttons"><button className="primary" disabled={busyCrawl === site.id} onClick={() => requestCrawl(site.id)}><Zap size={14} /> شروع خزش</button><button className="secondary" onClick={() => { setSiteId(site.id); setTab("pages"); }}>مشاهده صفحات</button></div></article>)}</div> : <div className="panel"><Empty title="هنوز وب‌سایتی ثبت نکرده‌اید" description="با افزودن آدرس وب‌سایت، اولین تحلیل خود را شروع کنید." action={<button className="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> افزودن سایت</button>} /></div>}</>}
+        {tab === "pages" && <><section className="section-heading"><div><span className="kicker">گزارش خزش</span><h2>تحلیل صفحات</h2><p>اطلاعات استخراج‌شده و امتیاز سئوی صفحات را بررسی کنید.</p></div><div className="toolbar"><select value={siteId} onChange={(e) => setSiteId(e.target.value)}><option value="">انتخاب وب‌سایت</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select><button className="secondary" onClick={() => setRefresh((v) => v + 1)}><RefreshCw size={14} /> به‌روزرسانی</button></div></section><section className="panel"><div className="panel-head"><div><h3>فهرست صفحات</h3><p>{(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} صفحه ذخیره‌شده</p></div></div>{!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده نتایج، از فهرست بالا یک سایت را انتخاب کنید." /> : busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت صفحات...</div> : pages.length ? <PageTable pages={pages} open={openPage} /> : <Empty title="نتیجه‌ای برای نمایش وجود ندارد" description="هنوز صفحه‌ای برای این سایت ذخیره نشده است. خزش سایت را از بخش وب‌سایت‌ها شروع کنید." />}</section></>}
+        {tab === "issues" && <><section className="section-heading"><div><span className="kicker">اولویت‌بندی اصلاحات</span><h2>مشکلات شناسایی‌شده</h2><p>موارد گزارش‌شده توسط موتور امتیازدهی نسخه فعلی را مرور کنید.</p></div><span className="count">{issues.length.toLocaleString("fa-IR")} مورد</span></section><section className="panel">{busyPages ? <div className="loading">در حال دریافت مشکلات...</div> : issues.length ? issues.map((issue, index) => <article className="issue" key={String(issue.code) + index}><span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={17} /></span><div><div className="issue-title"><b>{issue.message}</b><i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i></div><p>{issue.recommendation}</p><small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>{issue.evidence && <small>شواهد: {issue.evidence}</small>}</div></article>) : <Empty title="موردی برای نمایش وجود ندارد" description="پس از تحلیل صفحات، هشدارها و پیشنهادهای اصلاحی در این بخش قرار می‌گیرند." />}</section><p className="disclaimer"><CircleHelp size={14} /> این فهرست فقط مشکلات صفحات دریافت‌شده را نشان می‌دهد. موتور فعلی همه ابعاد کیفیت محتوا و لینک‌سازی را ارزیابی نمی‌کند.</p></>}
+        {tab === "settings" && <><section className="section-heading"><div><span className="kicker">حساب کاربری</span><h2>تنظیمات فضای کاری</h2><p>اطلاعات حساب و فضای کاری فعال را مشاهده کنید.</p></div></section><div className="settings-grid"><section className="panel"><div className="panel-head"><div><h3>اطلاعات حساب</h3><p>مشخصات کاربر واردشده</p></div><ShieldCheck size={20} /></div><div className="setting"><span>نام نمایشی</span><b>{session.user.displayName}</b></div><div className="setting"><span>ایمیل</span><b dir="ltr">{session.user.email}</b></div><div className="setting"><span>شناسه کاربر</span><code dir="ltr">{session.user.id}</code></div></section><section className="panel"><div className="panel-head"><div><h3>فضای کاری فعال</h3><p>محدوده دسترسی فعلی</p></div><Globe2 size={20} /></div><div className="setting"><span>نام فضای کاری</span><b>{tenant?.name ?? "—"}</b></div><div className="setting"><span>نقش کاربر</span><b>{tenant?.role ?? "—"}</b></div><div className="setting"><span>تعداد فضاهای کاری</span><b>{session.tenants.length.toLocaleString("fa-IR")}</b></div></section></div><section className="panel logout-panel"><div><b>خروج از حساب</b><p>برای پایان‌دادن به نشست فعلی از حساب کاربری خارج شوید.</p></div><button className="danger" onClick={logout}><LogOut size={15} /> خروج از حساب</button></section><p className="disclaimer"><ShieldCheck size={14} /> توکن در این نسخه در localStorage نگهداری می‌شود. پیش از عرضه عمومی باید سیاست نشست و Refresh Token تکمیل شود.</p></>}
+      </div>
+      <footer className="footer"><span>AI SEO Platform</span><span>نسخه اولیه · داده‌ها بر اساس آخرین نتایج ذخیره‌شده هستند</span></footer>
+    </main>
+    {addOpen && <AddSiteModal close={() => setAddOpen(false)} submit={createWebsite} />}
+    {detail && <DetailModal data={detail} close={() => setDetail(null)} />}
+    {detailBusy && <div className="modal-back"><div className="loading-card"><RefreshCw className="spin" /> در حال دریافت جزئیات صفحه...</div></div>}
+    {toast && <div className="toast"><Check size={16} />{toast}</div>}
+  </div>;
+}
+
+function AddSiteModal({ close, submit }: { close: () => void; submit: (input: { name: string; url: string }) => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("https://");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try { await submit({ name, url }); }
+    catch (err) { setError(err instanceof Error ? err.message : "ثبت سایت ناموفق بود."); }
+    finally { setBusy(false); }
+  }
+  return <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}><form className="modal" onSubmit={onSubmit}><div className="modal-head"><div><span className="kicker">وب‌سایت جدید</span><h3>افزودن وب‌سایت</h3></div><button type="button" className="icon" onClick={close}><X size={18} /></button></div><p>در حال حاضر ثبت سایت‌های WordPress پشتیبانی می‌شود.</p><label>نام وب‌سایت</label><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={180} placeholder="مثلاً فروشگاه من" /><label>آدرس وب‌سایت</label><input value={url} onChange={(e) => setUrl(e.target.value)} dir="ltr" required type="url" placeholder="https://example.com" /><div className="modal-note"><ShieldCheck size={15} /> ثبت آدرس به معنی نصب یا احراز هویت افزونه WordPress نیست. اتصال افزونه در مرحله بعد اضافه می‌شود.</div>{error && <div className="error"><AlertCircle size={15} />{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={close}>انصراف</button><button className="primary" disabled={busy}>{busy ? <RefreshCw className="spin" size={15} /> : <Plus size={15} />}{busy ? "در حال ثبت..." : "ثبت وب‌سایت"}</button></div></form></div>;
+}
+
+function DetailModal({ data, close }: { data: PageDetail; close: () => void }) {
+  return <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}><div className="modal detail-modal"><div className="modal-head"><div><span className="kicker">گزارش صفحه</span><h3>{data.title || "بدون عنوان"}</h3></div><button className="icon" onClick={close}><X size={18} /></button></div><a className="detail-url" href={data.finalUrl} target="_blank" rel="noreferrer" dir="ltr">{data.finalUrl} <ExternalLink size={13} /></a><div className="detail-metrics"><div><b>{scoreText(data.seoScore)}</b><small>امتیاز از ۱۰۰</small></div><div><b>{data.seoCoveragePercent.toLocaleString("fa-IR")}٪</b><small>پوشش ارزیابی</small></div><div><b>{data.wordCount.toLocaleString("fa-IR")}</b><small>تعداد کلمات</small></div><div><b>{data.httpStatus ?? "—"}</b><small>کد پاسخ</small></div></div><h4>اطلاعات صفحه</h4><div className="detail-fields"><div><small>توضیحات متا</small><p>{data.metaDescription || "ثبت نشده"}</p></div><div><small>Canonical</small><p dir="ltr">{data.canonicalUrl || "ثبت نشده"}</p></div><div><small>زبان</small><p>{data.language || "—"}</p></div><div><small>Robots</small><p>{data.robots || "—"}</p></div></div><small className="detail-foot">نسخه موتور امتیازدهی: {data.seoScoringVersion || "—"} · زمان خزش: {dateText(data.crawledAt)}</small></div></div>;
+}

@@ -56,8 +56,7 @@ public sealed class AddCrawlPageResults : Migration
                     ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER INSERT,
                     ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER UPDATE,
                     ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE UPDATE,
-                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE DELETE
-                WITH (STATE = ON);
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE DELETE;
             ');
             """);
     }

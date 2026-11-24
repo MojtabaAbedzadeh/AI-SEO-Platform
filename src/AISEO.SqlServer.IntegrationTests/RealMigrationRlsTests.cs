@@ -118,6 +118,31 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
             await SetTenantAsync(connection, tenantA);
 
+            await using (var crossTenantResultInsert = connection.CreateCommand())
+            {
+                crossTenantResultInsert.CommandText = """
+                    INSERT dbo.crawl_page_results
+                    (
+                        id, tenant_id, site_id, crawl_queue_id, requested_url, final_url,
+                        http_status, content_type, title, meta_description, canonical_url,
+                        robots, language, word_count, h1_count, h2_count,
+                        internal_link_count, external_link_count, images_missing_alt_count,
+                        analysis_json, crawled_at
+                    )
+                    VALUES
+                    (
+                        @id, @tenantB, @siteB, @queueB, N'https://b.example/', N'https://b.example/',
+                        200, N'text/html', N'blocked', N'', N'https://b.example/',
+                        N'', N'en', 1, 1, 0, 0, 0, 0, N'{}', SYSUTCDATETIME()
+                    );
+                    """;
+                crossTenantResultInsert.Parameters.AddWithValue("@id", Guid.NewGuid());
+                crossTenantResultInsert.Parameters.AddWithValue("@tenantB", tenantB);
+                crossTenantResultInsert.Parameters.AddWithValue("@siteB", siteB);
+                crossTenantResultInsert.Parameters.AddWithValue("@queueB", queueB);
+                await Assert.ThrowsAsync<SqlException>(() => crossTenantResultInsert.ExecuteNonQueryAsync());
+            }
+
             await using (var crossTenantInsert = connection.CreateCommand())
             {
                 crossTenantInsert.CommandText = """

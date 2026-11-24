@@ -1,14 +1,15 @@
 using System.Net;
+using System.Text.Json;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 
 namespace AISEO.Crawler.Parsing;
 
 public sealed record SeoHeading(string Level, string Text);
-
 public sealed record SeoLink(string Url, string Text, string Rel, bool IsInternal, bool IsNoFollow);
-
 public sealed record SeoImage(string Url, string Alt, bool HasAltAttribute);
+public sealed record SeoAlternateLanguage(string Language, string Url);
+public sealed record SeoStructuredData(string Json, IReadOnlyList<string> Types);
 
 public sealed record HtmlPageAnalysis(
     string RequestedUrl,
@@ -26,20 +27,22 @@ public sealed record HtmlPageAnalysis(
     int ExternalLinkCount,
     int ImagesMissingAltCount,
     int H1Count,
-    int H2Count);
+    int H2Count,
+    string OpenGraphTitle,
+    string OpenGraphDescription,
+    string OpenGraphImage,
+    string TwitterTitle,
+    string TwitterDescription,
+    string TwitterImage,
+    IReadOnlyList<SeoAlternateLanguage> AlternateLanguages,
+    IReadOnlyList<SeoStructuredData> StructuredData);
 
-/// <summary>
-/// Extracts deterministic on-page SEO signals from an HTML document.
-/// This parser does not fetch URLs or follow links.
-/// </summary>
+/// <summary>Extracts deterministic on-page SEO signals. Does not fetch URLs or follow links.</summary>
 public sealed class HtmlPageParser
 {
     private readonly HtmlParser _parser = new();
 
-    public HtmlPageAnalysis Parse(
-        string html,
-        Uri pageUri,
-        HttpStatusCode? statusCode = null)
+    public HtmlPageAnalysis Parse(string html, Uri pageUri, HttpStatusCode? statusCode = null)
     {
         ArgumentNullException.ThrowIfNull(html);
         ArgumentNullException.ThrowIfNull(pageUri);
@@ -53,14 +56,35 @@ public sealed class HtmlPageParser
         var description = Normalize(document.QuerySelector("meta[name='description' i]")?.GetAttribute("content"));
         var robots = Normalize(document.QuerySelector("meta[name='robots' i]")?.GetAttribute("content"));
         var language = Normalize(document.DocumentElement?.GetAttribute("lang"));
+        var canonicalUrl = ResolveUrl(pageUri, document.QuerySelector("link[rel~='canonical' i]")?.GetAttribute("href")) ?? string.Empty;
 
-        var canonicalHref = document.QuerySelector("link[rel~='canonical' i]")?.GetAttribute("href");
-        var canonicalUrl = ResolveUrl(pageUri, canonicalHref) ?? string.Empty;
+        var openGraphTitle = GetMetaContent(document, "property", "og:title");
+        var openGraphDescription = GetMetaContent(document, "property", "og:description");
+        var openGraphImage = ResolveUrl(pageUri, GetMetaContent(document, "property", "og:image")) ?? string.Empty;
+        var twitterTitle = GetMetaContent(document, "name", "twitter:title");
+        var twitterDescription = GetMetaContent(document, "name", "twitter:description");
+        var twitterImage = ResolveUrl(pageUri, GetMetaContent(document, "name", "twitter:image")) ?? string.Empty;
+
+        var alternateLanguages = document.QuerySelectorAll("link[rel~='alternate' i][hreflang][href]")
+            .Select(element =>
+            {
+                var url = ResolveUrl(pageUri, element.GetAttribute("href"));
+                var lang = Normalize(element.GetAttribute("hreflang"));
+                return url is not null && lang.Length > 0 ? new SeoAlternateLanguage(lang, url) : null;
+            })
+            .Where(item => item is not null)
+            .Cast<SeoAlternateLanguage>()
+            .DistinctBy(item => $"{item.Language}|{item.Url}", StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var structuredData = document.QuerySelectorAll("script[type='application/ld+json' i]")
+            .Select(element => ParseJsonLd(element.TextContent))
+            .Where(item => item is not null)
+            .Cast<SeoStructuredData>()
+            .ToArray();
 
         var headings = document.QuerySelectorAll("h1,h2,h3,h4,h5,h6")
-            .Select(element => new SeoHeading(
-                element.LocalName.ToUpperInvariant(),
-                Normalize(element.TextContent)))
+            .Select(element => new SeoHeading(element.LocalName.ToUpperInvariant(), Normalize(element.TextContent)))
             .ToArray();
 
         var links = document.QuerySelectorAll("a[href]")
@@ -85,25 +109,64 @@ public sealed class HtmlPageParser
 
         var wordCount = CountWords(Normalize(visibleText));
         var internalCount = links.Count(link => link.IsInternal);
-        var externalCount = links.Length - internalCount;
 
         return new HtmlPageAnalysis(
-            pageUri.AbsoluteUri,
-            title,
-            description,
-            canonicalUrl,
-            robots,
-            language,
-            statusCode,
-            headings,
-            links,
-            images,
-            wordCount,
-            internalCount,
-            externalCount,
+            pageUri.AbsoluteUri, title, description, canonicalUrl, robots, language, statusCode,
+            headings, links, images, wordCount, internalCount, links.Length - internalCount,
             images.Count(image => !image.HasAltAttribute || string.IsNullOrWhiteSpace(image.Alt)),
             headings.Count(heading => heading.Level == "H1"),
-            headings.Count(heading => heading.Level == "H2"));
+            headings.Count(heading => heading.Level == "H2"),
+            openGraphTitle, openGraphDescription, openGraphImage,
+            twitterTitle, twitterDescription, twitterImage,
+            alternateLanguages, structuredData);
+    }
+
+    private static string GetMetaContent(IDocument document, string attribute, string name) =>
+        Normalize(document.QuerySelector($"meta[{attribute}='{name}' i]")?.GetAttribute("content"));
+
+    private static SeoStructuredData? ParseJsonLd(string? source)
+    {
+        var json = source?.Trim();
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var types = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CollectTypes(document.RootElement, types);
+            return new SeoStructuredData(json, types.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void CollectTypes(JsonElement element, ISet<string> types)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                CollectTypes(item, types);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        if (element.TryGetProperty("@type", out var type))
+        {
+            if (type.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(type.GetString()))
+                types.Add(type.GetString()!);
+            else if (type.ValueKind == JsonValueKind.Array)
+                foreach (var item in type.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                        types.Add(item.GetString()!);
+        }
+
+        if (element.TryGetProperty("@graph", out var graph))
+            CollectTypes(graph, types);
     }
 
     private static SeoLink? CreateLink(Uri pageUri, IElement element)
@@ -113,13 +176,9 @@ public sealed class HtmlPageParser
             return null;
 
         var rel = Normalize(element.GetAttribute("rel"));
-        return new SeoLink(
-            resolved,
-            Normalize(element.TextContent),
-            rel,
+        return new SeoLink(resolved, Normalize(element.TextContent), rel,
             IsSameOrigin(pageUri, new Uri(resolved)),
-            rel.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Contains("nofollow", StringComparer.OrdinalIgnoreCase));
+            rel.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("nofollow", StringComparer.OrdinalIgnoreCase));
     }
 
     private static SeoImage? CreateImage(Uri pageUri, IElement element)
@@ -132,8 +191,7 @@ public sealed class HtmlPageParser
         if (resolved is null)
             return null;
 
-        var hasAlt = element.HasAttribute("alt");
-        return new SeoImage(resolved, Normalize(element.GetAttribute("alt")), hasAlt);
+        return new SeoImage(resolved, Normalize(element.GetAttribute("alt")), element.HasAttribute("alt"));
     }
 
     private static string? ResolveUrl(Uri baseUri, string? candidate)
@@ -149,13 +207,11 @@ public sealed class HtmlPageParser
             value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             return null;
 
-        if (!Uri.TryCreate(baseUri, value, out var resolved) ||
-            !resolved.IsAbsoluteUri ||
+        if (!Uri.TryCreate(baseUri, value, out var resolved) || !resolved.IsAbsoluteUri ||
             (resolved.Scheme != Uri.UriSchemeHttp && resolved.Scheme != Uri.UriSchemeHttps))
             return null;
 
-        var builder = new UriBuilder(resolved) { Fragment = string.Empty };
-        return builder.Uri.AbsoluteUri;
+        return new UriBuilder(resolved) { Fragment = string.Empty }.Uri.AbsoluteUri;
     }
 
     private static bool IsSameOrigin(Uri pageUri, Uri targetUri) =>

@@ -191,6 +191,26 @@ public sealed class RealMigrationRlsTests
                     "SELECT TRY_CONVERT(uniqueidentifier, SESSION_CONTEXT(N'tenant_id'));");
                 Assert.Null(leakedTenant);
             }
+
+            // Exercise the real Down migration and ensure only the page-result
+            // table's five predicates are removed, leaving the original policy intact.
+            await using (var rollbackDb = new AppDbContext(options, new TenantContext()))
+            {
+                await rollbackDb.Database.MigrateAsync(
+                    "20261124140000_ApplyTenantRowLevelSecurity");
+            }
+
+            Assert.Equal(0, await ScalarIntAsync(connection, """
+                SELECT COUNT(*) FROM sys.tables
+                WHERE name = N'crawl_page_results' AND schema_id = SCHEMA_ID(N'dbo');
+                """));
+            Assert.Equal(15, await ScalarIntAsync(connection, """
+                SELECT COUNT(*)
+                FROM sys.security_predicates AS p
+                INNER JOIN sys.security_policies AS sp
+                    ON sp.object_id = p.object_id
+                WHERE sp.name = N'TenantIsolationPolicy';
+                """));
         }
         finally
         {

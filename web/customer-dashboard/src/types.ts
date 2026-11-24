@@ -35,6 +35,51 @@ export interface Issue {
   recommendation: string;
   evidence?: string | null;
 }
+export interface SeoCategoryScore {
+  category: string | number;
+  weight: number;
+  score: number | null;
+  assessedWeight: number;
+  applicableRules: number;
+  totalScoringRules: number;
+  coveragePercent: number;
+}
+export interface SeoScoreDetails {
+  overallScore?: number | null;
+  coveragePercent?: number;
+  categories?: SeoCategoryScore[];
+  issues?: Issue[];
+  scoringVersion?: string;
+  [key: string]: unknown;
+}
+export interface PageCollection<T> {
+  totalCount: number;
+  items: T[];
+}
+export interface PageHeading {
+  level: string;
+  text: string;
+}
+export interface PageLink {
+  url: string;
+  anchorText: string;
+  rel: string;
+  isInternal: boolean;
+  isNoFollow: boolean;
+}
+export interface PageImage {
+  url: string;
+  altText: string;
+  hasAltAttribute: boolean;
+}
+export interface AlternateLanguage {
+  language: string;
+  url: string;
+}
+export interface StructuredData {
+  jsonLd: unknown;
+  types: string[];
+}
 export interface Page {
   id: string;
   crawlQueueId: string;
@@ -48,7 +93,7 @@ export interface Page {
   seoScore: number | null;
   seoCoveragePercent: number;
   seoScoringVersion: string;
-  seoScoreDetails: Record<string, unknown> | null;
+  seoScoreDetails: SeoScoreDetails | null;
   crawledAt: string;
 }
 export interface PageList {
@@ -64,4 +109,9 @@ export interface PageDetail extends Page {
   robots?: string;
   language?: string;
   analysis?: Record<string, unknown> | null;
+  headings?: PageCollection<PageHeading>;
+  links?: PageCollection<PageLink>;
+  images?: PageCollection<PageImage>;
+  alternateLanguages?: PageCollection<AlternateLanguage>;
+  structuredData?: PageCollection<StructuredData>;
 }

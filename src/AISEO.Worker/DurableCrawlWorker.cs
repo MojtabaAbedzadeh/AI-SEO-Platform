@@ -1,0 +1,413 @@
+using System.Data;
+using System.Net;
+using System.Text;
+using AISEO.Crawler.Http;
+using AISEO.Crawler.Parsing;
+using AISEO.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace AISEO.Worker;
+
+/// <summary>
+/// Polls the durable SQL queue one tenant at a time. SQL Server is the source
+/// of truth; leases make claims safe across multiple worker processes.
+/// </summary>
+public sealed class DurableCrawlWorker(
+    IServiceScopeFactory scopeFactory,
+    SafeCrawlerHttpClient httpClient,
+    HtmlPageParser parser,
+    IOptions<CrawlWorkerOptions> options,
+    ILogger<DurableCrawlWorker> logger) : BackgroundService
+{
+    private readonly CrawlWorkerOptions _options = options.Value;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _options.Validate();
+        logger.LogInformation(
+            "Durable crawl worker started. Poll={PollSeconds}s Lease={LeaseSeconds}s MaxAttempts={MaxAttempts}",
+            _options.PollIntervalSeconds, _options.LeaseDurationSeconds, _options.MaxAttempts);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await ProcessOneItemPerTenantAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Unexpected error while polling the durable crawl queue.");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(_options.PollIntervalSeconds), stoppingToken);
+        }
+
+        logger.LogInformation("Durable crawl worker stopped.");
+    }
+
+    private async Task ProcessOneItemPerTenantAsync(CancellationToken cancellationToken)
+    {
+        List<Guid> tenantIds;
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            tenantIds = await db.Tenants.AsNoTracking()
+                .Where(tenant => tenant.Status == "active")
+                .Select(tenant => tenant.Id)
+                .ToListAsync(cancellationToken);
+        }
+
+        foreach (var tenantId in tenantIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await ProcessTenantAsync(tenantId, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Crawl processing failed for tenant {TenantId}.", tenantId);
+            }
+        }
+    }
+
+    private async Task ProcessTenantAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var tenantContext = scope.ServiceProvider.GetRequiredService<TenantContext>();
+        tenantContext.Set(tenantId);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var item = await WithTenantConnectionAsync(
+            db, tenantId,
+            connection => ClaimNextAsync(connection, tenantId, cancellationToken),
+            cancellationToken);
+
+        if (item is null)
+            return;
+
+        logger.LogInformation(
+            "Claimed crawl item {QueueId} for tenant {TenantId}, site {SiteId}, attempt {Attempt}.",
+            item.Id, tenantId, item.SiteId, item.AttemptCount);
+
+        try
+        {
+            var fetch = await httpClient.FetchAsync(item.Url, cancellationToken);
+            if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
+            {
+                await RecordFailureAsync(
+                    db, tenantId, item,
+                    fetch.ErrorCode ?? "FETCH_FAILED",
+                    fetch.ErrorMessage ?? "The page could not be fetched.",
+                    IsRetryable(fetch.StatusCode, fetch.ErrorCode),
+                    cancellationToken);
+                return;
+            }
+
+            var html = Encoding.UTF8.GetString(fetch.Content);
+            var analysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode);
+
+            await WithTenantConnectionAsync(
+                db,
+                tenantId,
+                async connection =>
+                {
+                    await EnqueueDiscoveredLinksAsync(
+                        db, connection, tenantId, item, analysis, cancellationToken);
+
+                    var updated = await ExecuteAsync(connection, """
+                        UPDATE dbo.crawl_queue
+                        SET status = N'completed',
+                            lease_token = NULL,
+                            lease_expires_at = NULL,
+                            last_error_code = NULL,
+                            last_error_message = NULL,
+                            completed_at = SYSUTCDATETIME()
+                        WHERE id = @id
+                          AND tenant_id = @tenantId
+                          AND status = N'leased'
+                          AND lease_token = @leaseToken;
+                        """,
+                        cancellationToken,
+                        ("@id", item.Id, DbType.Guid),
+                        ("@tenantId", tenantId, DbType.Guid),
+                        ("@leaseToken", item.LeaseToken, DbType.String));
+
+                    if (updated != 1)
+                    {
+                        logger.LogWarning(
+                            "Lease was lost before completing crawl item {QueueId}; completion was not applied.",
+                            item.Id);
+                        return true;
+                    }
+
+                    logger.LogInformation(
+                        "Completed {Url}. HTTP {Status}; title length {TitleLength}; words {WordCount}; links {LinkCount}; images {ImageCount}.",
+                        item.Url, (int?)fetch.StatusCode, analysis.Title.Length,
+                        analysis.WordCount, analysis.Links.Count, analysis.Images.Count);
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Leave the lease to expire. A different worker can safely reclaim it.
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Processing crawl item {QueueId} failed.", item.Id);
+            await RecordFailureAsync(
+                db, tenantId, item, "PROCESSING_ERROR",
+                exception.Message, retryable: true, cancellationToken);
+        }
+    }
+
+    private async Task<ClaimedCrawl?> ClaimNextAsync(
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            ;WITH candidate AS
+            (
+                SELECT TOP (1) *
+                FROM dbo.crawl_queue WITH (UPDLOCK, READPAST, ROWLOCK)
+                WHERE tenant_id = @tenantId
+                  AND
+                  (
+                      (status = N'pending' AND available_at <= SYSUTCDATETIME())
+                      OR
+                      (status = N'leased' AND lease_expires_at <= SYSUTCDATETIME())
+                  )
+                ORDER BY available_at, created_at, id
+            )
+            UPDATE candidate
+            SET status = N'leased',
+                attempt_count = attempt_count + 1,
+                lease_token = @leaseToken,
+                lease_expires_at = DATEADD(SECOND, @leaseSeconds, SYSUTCDATETIME()),
+                started_at = COALESCE(started_at, SYSUTCDATETIME())
+            OUTPUT inserted.id, inserted.site_id, inserted.url,
+                   inserted.depth, inserted.attempt_count, inserted.lease_token;
+            """;
+
+        AddParameter(command, "@tenantId", tenantId, DbType.Guid);
+        var leaseToken = Guid.NewGuid().ToString("N");
+        AddParameter(command, "@leaseToken", leaseToken, DbType.String);
+        AddParameter(command, "@leaseSeconds", _options.LeaseDurationSeconds, DbType.Int32);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+
+        return new ClaimedCrawl(
+            reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+            reader.GetInt32(3), reader.GetInt32(4), reader.GetString(5));
+    }
+
+    private async Task EnqueueDiscoveredLinksAsync(
+        AppDbContext db,
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        ClaimedCrawl item,
+        HtmlPageAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
+        if (item.Depth >= _options.MaxDepth)
+            return;
+
+        var currentCount = await db.CrawlQueueEntries
+            .CountAsync(entry => entry.SiteId == item.SiteId, cancellationToken);
+        var sourceUri = new Uri(analysis.RequestedUrl);
+
+        foreach (var link in analysis.Links)
+        {
+            if (currentCount >= _options.MaxPagesPerSite)
+                break;
+            if (!link.IsInternal || link.IsNoFollow ||
+                !Uri.TryCreate(sourceUri, link.Url, out var target))
+                continue;
+
+            var normalizedUrl = NormalizeUrl(target);
+            try
+            {
+                var inserted = await ExecuteAsync(connection, """
+                    INSERT dbo.crawl_queue
+                        (id, tenant_id, site_id, url, normalized_url, discovered_from_url,
+                         depth, status, attempt_count, available_at, created_at)
+                    SELECT @id, @tenantId, @siteId, @url, @normalizedUrl, @sourceUrl,
+                           @depth, N'pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME()
+                    WHERE NOT EXISTS
+                    (
+                        SELECT 1 FROM dbo.crawl_queue
+                        WHERE site_id = @siteId AND normalized_url = @normalizedUrl
+                    );
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@siteId", item.SiteId, DbType.Guid),
+                    ("@url", target.AbsoluteUri, DbType.String),
+                    ("@normalizedUrl", normalizedUrl, DbType.String),
+                    ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
+                    ("@depth", item.Depth + 1, DbType.Int32));
+
+                currentCount += inserted;
+            }
+            catch (SqlException exception) when (exception.Number is 2601 or 2627)
+            {
+                // Another worker won the race to insert this normalized URL.
+            }
+        }
+    }
+
+    private async Task RecordFailureAsync(
+        AppDbContext db,
+        Guid tenantId,
+        ClaimedCrawl item,
+        string errorCode,
+        string errorMessage,
+        bool retryable,
+        CancellationToken cancellationToken)
+    {
+        var shouldRetry = retryable && item.AttemptCount < _options.MaxAttempts;
+        var delaySeconds = Math.Min(900,
+            5 * Math.Pow(2, Math.Max(0, item.AttemptCount - 1)));
+        var safeMessage = errorMessage.Length <= 2000 ? errorMessage : errorMessage[..2000];
+
+        await WithTenantConnectionAsync(
+            db,
+            tenantId,
+            async connection =>
+            {
+                await ExecuteAsync(connection, """
+                    UPDATE dbo.crawl_queue
+                    SET status = @status,
+                        available_at = CASE WHEN @retry = 1
+                            THEN DATEADD(SECOND, @delaySeconds, SYSUTCDATETIME())
+                            ELSE available_at END,
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        last_error_code = @errorCode,
+                        last_error_message = @errorMessage,
+                        completed_at = CASE WHEN @retry = 0 THEN SYSUTCDATETIME() ELSE NULL END
+                    WHERE id = @id
+                      AND tenant_id = @tenantId
+                      AND status = N'leased'
+                      AND lease_token = @leaseToken;
+                    """,
+                    cancellationToken,
+                    ("@status", shouldRetry ? "pending" : "failed", DbType.String),
+                    ("@retry", shouldRetry ? 1 : 0, DbType.Int32),
+                    ("@delaySeconds", (int)delaySeconds, DbType.Int32),
+                    ("@errorCode", errorCode, DbType.String),
+                    ("@errorMessage", safeMessage, DbType.String),
+                    ("@id", item.Id, DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@leaseToken", item.LeaseToken, DbType.String));
+                return true;
+            },
+            cancellationToken);
+
+        logger.LogWarning(
+            "Crawl item {QueueId} {Outcome}. Error {ErrorCode}; attempt {Attempt}/{MaxAttempts}.",
+            item.Id, shouldRetry ? "scheduled for retry" : "marked failed",
+            errorCode, item.AttemptCount, _options.MaxAttempts);
+    }
+
+    private static bool IsRetryable(HttpStatusCode? status, string? errorCode)
+    {
+        if (status.HasValue && ((int)status.Value == 429 || (int)status.Value >= 500))
+            return true;
+        if (status.HasValue && (int)status.Value >= 400)
+            return false;
+
+        return errorCode is not ("INVALID_URL" or "UNSUPPORTED_URL" or
+            "NON_PUBLIC_HOST" or "NON_PUBLIC_ADDRESS" or "NON_PUBLIC_DNS_ANSWER" or
+            "PORT_NOT_ALLOWED" or "UNSUPPORTED_CONTENT_TYPE");
+    }
+
+    private static async Task<T> WithTenantConnectionAsync<T>(
+        AppDbContext db,
+        Guid tenantId,
+        Func<System.Data.Common.DbConnection, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var contextMayBeSet = false;
+        try
+        {
+            contextMayBeSet = true;
+            await DatabaseTenantSecurity.SetTenantAsync(db, tenantId, cancellationToken);
+            return await action(db.Database.GetDbConnection());
+        }
+        finally
+        {
+            try
+            {
+                if (contextMayBeSet)
+                    await DatabaseTenantSecurity.ClearTenantAsync(db, CancellationToken.None);
+            }
+            catch
+            {
+                if (db.Database.GetDbConnection() is SqlConnection sqlConnection)
+                    SqlConnection.ClearPool(sqlConnection);
+                throw;
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
+    private static async Task<int> ExecuteAsync(
+        System.Data.Common.DbConnection connection,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static void AddParameter(
+        System.Data.Common.DbCommand command,
+        string name,
+        object value,
+        DbType type)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.DbType = type;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
+
+    private static string NormalizeUrl(Uri uri)
+    {
+        var builder = new UriBuilder(uri) { Fragment = string.Empty };
+        if ((builder.Scheme == Uri.UriSchemeHttp && builder.Port == 80) ||
+            (builder.Scheme == Uri.UriSchemeHttps && builder.Port == 443))
+            builder.Port = -1;
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private sealed record ClaimedCrawl(
+        Guid Id, Guid SiteId, string Url, int Depth, int AttemptCount, string LeaseToken);
+}

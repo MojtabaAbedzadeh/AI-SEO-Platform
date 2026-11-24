@@ -1,19 +1,26 @@
-using Microsoft.Extensions.Hosting;
+using AISEO.Crawler.Http;
+using AISEO.Crawler.Parsing;
+using AISEO.Crawler.Security;
+using AISEO.Infrastructure.Persistence;
+using AISEO.Worker;
+using Microsoft.EntityFrameworkCore;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddHostedService<Worker>();
+
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException(
+        "ConnectionStrings:DefaultConnection must be configured for the AI SEO worker.");
+
+builder.Services.AddScoped<TenantContext>();
+builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(connectionString));
+builder.Services.Configure<CrawlWorkerOptions>(
+    builder.Configuration.GetSection(CrawlWorkerOptions.SectionName));
+
+builder.Services.AddSingleton<IDnsResolver, SystemDnsResolver>();
+builder.Services.AddSingleton<CrawlTargetValidator>();
+builder.Services.AddSingleton<IPinnedHttpMessageHandlerFactory, PinnedSocketsHttpMessageHandlerFactory>();
+builder.Services.AddSingleton<SafeCrawlerHttpClient>();
+builder.Services.AddSingleton<HtmlPageParser>();
+builder.Services.AddHostedService<DurableCrawlWorker>();
 
 await builder.Build().RunAsync();
-
-public sealed class Worker(ILogger<Worker> logger) : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        logger.LogInformation("AI SEO background worker started.");
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            // TODO: connect the durable queue processor (Redis-backed) in the next implementation step.
-            await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
-        }
-    }
-}

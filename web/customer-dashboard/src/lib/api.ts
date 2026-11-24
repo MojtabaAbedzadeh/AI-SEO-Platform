@@ -4,6 +4,26 @@ const base = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 type Envelope<T> = { data: T };
 type Options = { method?: string; token?: string; tenantId?: string; body?: unknown };
 
+type AuthPayload = Partial<Session> & {
+  id?: string;
+  email?: string;
+  displayName?: string;
+};
+
+function normalizeUser(data: AuthPayload): User {
+  const user = data.user ?? (
+    data.id && data.email && typeof data.displayName === "string"
+      ? { id: data.id, email: data.email, displayName: data.displayName }
+      : undefined
+  );
+
+  if (!user || !user.id || !user.email || typeof user.displayName !== "string") {
+    throw new Error("پاسخ احراز هویت فاقد اطلاعات معتبر کاربر است.");
+  }
+
+  return user;
+}
+
 async function request<T>(path: string, options: Options = {}): Promise<T> {
   const headers = new Headers({ Accept: "application/json" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
@@ -22,17 +42,38 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
 }
 
 export async function signIn(email: string, password: string): Promise<Session> {
-  const result = await request<Envelope<Omit<Session, "activeTenantId">>>(
+  const result = await request<Envelope<AuthPayload>>(
     "/api/v1/auth/login", { method: "POST", body: { email, password } }
   );
-  return { ...result.data, activeTenantId: result.data.tenants[0]?.id ?? "" };
+  const data = result.data;
+  const tenants = Array.isArray(data.tenants) ? data.tenants : [];
+
+  if (!data.accessToken) {
+    throw new Error("پاسخ ورود فاقد توکن دسترسی است.");
+  }
+
+  return {
+    accessToken: data.accessToken,
+    tokenType: data.tokenType ?? "Bearer",
+    expiresAtUtc: data.expiresAtUtc ?? "",
+    user: normalizeUser(data),
+    tenants,
+    activeTenantId: tenants[0]?.id ?? ""
+  };
 }
+
 export async function currentUser(session: Session): Promise<{ user: User; tenants: Tenant[] }> {
-  const result = await request<Envelope<{ user: User; tenants: Tenant[] }>>(
+  const result = await request<Envelope<AuthPayload>>(
     "/api/v1/auth/me", { token: session.accessToken }
   );
-  return result.data;
+  const data = result.data;
+
+  return {
+    user: normalizeUser(data),
+    tenants: Array.isArray(data.tenants) ? data.tenants : session.tenants
+  };
 }
+
 export async function listSites(session: Session): Promise<Site[]> {
   const result = await request<Envelope<Site[]>>("/api/v1/sites", {
     token: session.accessToken, tenantId: session.activeTenantId

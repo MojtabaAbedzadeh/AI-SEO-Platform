@@ -121,7 +121,7 @@ public sealed class RealMigrationRlsTests
                     """;
                 crossTenantInsert.Parameters.AddWithValue("@id", Guid.NewGuid());
                 crossTenantInsert.Parameters.AddWithValue("@tenantB", tenantB);
-                crossTenantInsert.Parameters.AddWithValue("@siteA", siteA);
+                crossTenantInsert.Parameters.AddWithValue("@siteA", siteB);
                 await Assert.ThrowsAsync<SqlException>(() => crossTenantInsert.ExecuteNonQueryAsync());
             }
 

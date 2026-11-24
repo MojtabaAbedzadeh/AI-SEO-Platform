@@ -21,8 +21,31 @@ const titles: Record<Tab, string> = {
   issues: "مشکلات سئو", settings: "تنظیمات حساب"
 };
 function readSession(): Session | null {
-  try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) as Session : null; }
-  catch { return null; }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+
+    const value = JSON.parse(raw) as Partial<Session>;
+    const valid =
+      typeof value.accessToken === "string" &&
+      value.accessToken.length > 0 &&
+      typeof value.activeTenantId === "string" &&
+      !!value.user &&
+      typeof value.user.id === "string" &&
+      typeof value.user.email === "string" &&
+      typeof value.user.displayName === "string" &&
+      Array.isArray(value.tenants);
+
+    if (!valid) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+
+    return value as Session;
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
+    return null;
+  }
 }
 function storeSession(value: Session | null) {
   if (value) localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
@@ -120,6 +143,9 @@ export default function App() {
   function setAuth(next: Session | null) { setSession(next); storeSession(next); }
   async function handleLogin(email: string, password: string) {
     const next = await signIn(email, password);
+    if (!next.user || typeof next.user.displayName !== "string" || !Array.isArray(next.tenants)) {
+      throw new Error("پاسخ ورود از سرور ناقص است. ساختار اطلاعات کاربر و فضای کاری را بررسی کنید.");
+    }
     if (!next.activeTenantId) throw new Error("برای این حساب فضای کاری فعالی پیدا نشد.");
     setAuth(next);
   }

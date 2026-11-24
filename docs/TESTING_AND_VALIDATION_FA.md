@@ -17,6 +17,8 @@ dotnet test src/AISEO.Infrastructure.Tests/AISEO.Infrastructure.Tests.csproj --c
 - مجوزهای ثبت‌شده برای یک Tenant در Query Tenant دیگر دیده نمی‌شوند.
 - پس از پاک‌سازی TenantContext، فیلترها به حالت fail-closed برمی‌گردند.
 
+پروژه تست Integration با SQL Server نیز اضافه شده است. این تست در صورت فراهم بودن متغیر محیطی `AISEO_TEST_SQLSERVER`، رفتار واقعی RLS را برای خواندن Tenantها، جلوگیری از درج بین‌مستاجری و پاک‌سازی وضعیت Session در اتصال pooled بررسی می‌کند. اجرای آن در GitHub Actions با سرویس SQL Server انجام می‌شود.
+
 این تست‌ها با EF Core InMemory اجرا می‌شوند. آن‌ها فقط رفتار Query Filter در لایه برنامه را بررسی می‌کنند و جایگزین تست SQL Server نیستند.
 
 ## تست‌های الزامی پیش از Production

@@ -9,6 +9,7 @@ on:
       - feature/crawler-ssrf-protection
       - feature/crawler-pinned-http-transport
       - feature/html-page-analysis
+      - feature/html-structured-data
   push:
     branches:
       - main

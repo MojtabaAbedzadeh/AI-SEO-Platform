@@ -5,12 +5,21 @@ namespace AISEO.SqlServer.IntegrationTests;
 
 public sealed class RowLevelSecurityTests
 {
-    [Fact]
+    private sealed class SqlServerFactAttribute : FactAttribute
+    {
+        public SqlServerFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AISEO_TEST_SQLSERVER")))
+                Skip = "Set AISEO_TEST_SQLSERVER to a disposable SQL Server instance to run this integration test.";
+        }
+    }
+
+    [SqlServerFact]
     public async Task RowLevelSecurity_FiltersReads_BlocksCrossTenantWrites_AndClearsPooledSession()
     {
         var masterConnectionString = Environment.GetEnvironmentVariable("AISEO_TEST_SQLSERVER");
         Assert.False(string.IsNullOrWhiteSpace(masterConnectionString),
-            "AISEO_TEST_SQLSERVER must point to a disposable SQL Server instance.");
+            "SqlServerFact should skip this test when AISEO_TEST_SQLSERVER is not configured.");
 
         var databaseName = $"AISEO_Rls_{Guid.NewGuid():N}";
         var masterBuilder = new SqlConnectionStringBuilder(masterConnectionString)

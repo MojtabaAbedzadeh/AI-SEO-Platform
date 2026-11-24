@@ -13,6 +13,8 @@ on:
       - feature/crawl-frontier-core
       - feature/durable-crawl-queue
       - feature/sqlserver-tenant-rls
+      - test/real-migration-rls
+      - feature/durable-crawl-worker
   push:
     branches:
       - main
@@ -21,6 +23,7 @@ on:
       - feature/crawler-ssrf-protection
       - feature/crawler-pinned-http-transport
       - feature/html-page-analysis
+      - feature/durable-crawl-worker
 
 permissions:
   contents: read

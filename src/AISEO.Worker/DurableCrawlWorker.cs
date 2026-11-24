@@ -1,0 +1,731 @@
+using System.Data;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using AISEO.Crawler.Http;
+using AISEO.Crawler.Parsing;
+using AISEO.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace AISEO.Worker;
+
+/// <summary>
+/// Polls the durable SQL queue one tenant at a time. SQL Server is the source
+/// of truth; leases make claims safe across multiple worker processes.
+/// </summary>
+public sealed class DurableCrawlWorker(
+    IServiceScopeFactory scopeFactory,
+    SafeCrawlerHttpClient httpClient,
+    HtmlPageParser parser,
+    IOptions<CrawlWorkerOptions> options,
+    ILogger<DurableCrawlWorker> logger) : BackgroundService
+{
+    private readonly CrawlWorkerOptions _options = options.Value;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _options.Validate();
+        logger.LogInformation(
+            "Durable crawl worker started. Poll={PollSeconds}s Lease={LeaseSeconds}s MaxAttempts={MaxAttempts}",
+            _options.PollIntervalSeconds, _options.LeaseDurationSeconds, _options.MaxAttempts);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await ProcessOneItemPerTenantAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Unexpected error while polling the durable crawl queue.");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(_options.PollIntervalSeconds), stoppingToken);
+        }
+
+        logger.LogInformation("Durable crawl worker stopped.");
+    }
+
+    private async Task ProcessOneItemPerTenantAsync(CancellationToken cancellationToken)
+    {
+        List<Guid> tenantIds;
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            tenantIds = await db.Tenants.AsNoTracking()
+                .Where(tenant => tenant.Status == "active")
+                .Select(tenant => tenant.Id)
+                .ToListAsync(cancellationToken);
+        }
+
+        foreach (var tenantId in tenantIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await ProcessTenantAsync(tenantId, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Crawl processing failed for tenant {TenantId}.", tenantId);
+            }
+        }
+    }
+
+    private async Task ProcessTenantAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var tenantContext = scope.ServiceProvider.GetRequiredService<TenantContext>();
+        tenantContext.Set(tenantId);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var item = await WithTenantConnectionAsync(
+            db, tenantId,
+            connection => ClaimNextAsync(connection, tenantId, cancellationToken),
+            cancellationToken);
+
+        if (item is null)
+            return;
+
+        logger.LogInformation(
+            "Claimed crawl item {QueueId} for tenant {TenantId}, site {SiteId}, attempt {Attempt}.",
+            item.Id, tenantId, item.SiteId, item.AttemptCount);
+
+        try
+        {
+            var fetch = await httpClient.FetchAsync(item.Url, cancellationToken);
+            if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
+            {
+                await RecordFailureAsync(
+                    db, tenantId, item,
+                    fetch.ErrorCode ?? "FETCH_FAILED",
+                    fetch.ErrorMessage ?? "The page could not be fetched.",
+                    IsRetryable(fetch.StatusCode, fetch.ErrorCode),
+                    cancellationToken);
+                return;
+            }
+
+            var html = Encoding.UTF8.GetString(fetch.Content);
+            var analysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode);
+
+            await WithTenantConnectionAsync(
+                db,
+                tenantId,
+                async connection =>
+                {
+                    var pageResultId = await PersistPageResultAsync(
+                        connection, tenantId, item, fetch.StatusCode, fetch.ContentType,
+                        analysis, cancellationToken);
+                    if (pageResultId is null)
+                    {
+                        logger.LogWarning(
+                            "Lease was lost before persisting page result for crawl item {QueueId}.",
+                            item.Id);
+                        return true;
+                    }
+
+                    var childrenPersisted = await PersistNormalizedPageDataAsync(
+                        connection, tenantId, item, pageResultId.Value, analysis, cancellationToken);
+                    if (!childrenPersisted)
+                    {
+                        logger.LogWarning(
+                            "Lease was lost before persisting normalized page data for crawl item {QueueId}.",
+                            item.Id);
+                        return true;
+                    }
+
+                    await EnqueueDiscoveredLinksAsync(
+                        db, connection, tenantId, item, analysis, cancellationToken);
+
+                    var updated = await ExecuteAsync(connection, """
+                        UPDATE dbo.crawl_queue
+                        SET status = N'completed',
+                            lease_token = NULL,
+                            lease_expires_at = NULL,
+                            last_error_code = NULL,
+                            last_error_message = NULL,
+                            completed_at = SYSUTCDATETIME()
+                        WHERE id = @id
+                          AND tenant_id = @tenantId
+                          AND status = N'leased'
+                          AND lease_token = @leaseToken;
+                        """,
+                        cancellationToken,
+                        ("@id", item.Id, DbType.Guid),
+                        ("@tenantId", tenantId, DbType.Guid),
+                        ("@leaseToken", item.LeaseToken, DbType.String));
+
+                    if (updated != 1)
+                    {
+                        logger.LogWarning(
+                            "Lease was lost before completing crawl item {QueueId}; completion was not applied.",
+                            item.Id);
+                        return true;
+                    }
+
+                    logger.LogInformation(
+                        "Completed {Url}. HTTP {Status}; title length {TitleLength}; words {WordCount}; links {LinkCount}; images {ImageCount}.",
+                        item.Url, (int?)fetch.StatusCode, analysis.Title.Length,
+                        analysis.WordCount, analysis.Links.Count, analysis.Images.Count);
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Leave the lease to expire. A different worker can safely reclaim it.
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Processing crawl item {QueueId} failed.", item.Id);
+            await RecordFailureAsync(
+                db, tenantId, item, "PROCESSING_ERROR",
+                exception.Message, retryable: true, cancellationToken);
+        }
+    }
+
+    private async Task<ClaimedCrawl?> ClaimNextAsync(
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            ;WITH candidate AS
+            (
+                SELECT TOP (1) *
+                FROM dbo.crawl_queue WITH (UPDLOCK, READPAST, ROWLOCK)
+                WHERE tenant_id = @tenantId
+                  AND
+                  (
+                      (status = N'pending' AND available_at <= SYSUTCDATETIME())
+                      OR
+                      (status = N'leased' AND lease_expires_at <= SYSUTCDATETIME())
+                  )
+                ORDER BY available_at, created_at, id
+            )
+            UPDATE candidate
+            SET status = N'leased',
+                attempt_count = attempt_count + 1,
+                lease_token = @leaseToken,
+                lease_expires_at = DATEADD(SECOND, @leaseSeconds, SYSUTCDATETIME()),
+                started_at = COALESCE(started_at, SYSUTCDATETIME())
+            OUTPUT inserted.id, inserted.site_id, inserted.url,
+                   inserted.depth, inserted.attempt_count, inserted.lease_token;
+            """;
+
+        AddParameter(command, "@tenantId", tenantId, DbType.Guid);
+        var leaseToken = Guid.NewGuid().ToString("N");
+        AddParameter(command, "@leaseToken", leaseToken, DbType.String);
+        AddParameter(command, "@leaseSeconds", _options.LeaseDurationSeconds, DbType.Int32);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+
+        return new ClaimedCrawl(
+            reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+            reader.GetInt32(3), reader.GetInt32(4), reader.GetString(5));
+    }
+
+
+    private static async Task<Guid?> PersistPageResultAsync(
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        ClaimedCrawl item,
+        HttpStatusCode? statusCode,
+        string? contentType,
+        HtmlPageAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
+        var analysisJson = JsonSerializer.Serialize(analysis);
+        var result = await ScalarAsync(connection, """
+            DECLARE @pageResultId uniqueidentifier;
+
+            SELECT @pageResultId = id
+            FROM dbo.crawl_page_results WITH (UPDLOCK, HOLDLOCK)
+            WHERE crawl_queue_id = @queueId AND tenant_id = @tenantId;
+
+            IF EXISTS
+            (
+                SELECT 1 FROM dbo.crawl_queue
+                WHERE id = @queueId
+                  AND tenant_id = @tenantId
+                  AND status = N'leased'
+                  AND lease_token = @leaseToken
+            )
+            BEGIN
+                SET @pageResultId = COALESCE(@pageResultId, @newResultId);
+
+                UPDATE dbo.crawl_page_results
+                SET site_id = @siteId,
+                    requested_url = @requestedUrl,
+                    final_url = @finalUrl,
+                    http_status = @httpStatus,
+                    content_type = @contentType,
+                    title = @title,
+                    meta_description = @metaDescription,
+                    canonical_url = @canonicalUrl,
+                    robots = @robots,
+                    language = @language,
+                    word_count = @wordCount,
+                    h1_count = @h1Count,
+                    h2_count = @h2Count,
+                    internal_link_count = @internalLinkCount,
+                    external_link_count = @externalLinkCount,
+                    images_missing_alt_count = @imagesMissingAltCount,
+                    analysis_json = @analysisJson,
+                    crawled_at = SYSUTCDATETIME()
+                WHERE id = @pageResultId;
+
+                IF @@ROWCOUNT = 0
+                BEGIN
+                    INSERT dbo.crawl_page_results
+                    (
+                        id, tenant_id, site_id, crawl_queue_id, requested_url, final_url,
+                        http_status, content_type, title, meta_description, canonical_url,
+                        robots, language, word_count, h1_count, h2_count,
+                        internal_link_count, external_link_count, images_missing_alt_count,
+                        analysis_json, crawled_at
+                    )
+                    VALUES
+                    (
+                        @pageResultId, @tenantId, @siteId, @queueId, @requestedUrl, @finalUrl,
+                        @httpStatus, @contentType, @title, @metaDescription, @canonicalUrl,
+                        @robots, @language, @wordCount, @h1Count, @h2Count,
+                        @internalLinkCount, @externalLinkCount, @imagesMissingAltCount,
+                        @analysisJson, SYSUTCDATETIME()
+                    );
+                END;
+
+                SELECT @pageResultId;
+            END
+            ELSE
+                SELECT CAST(NULL AS uniqueidentifier);
+            """,
+            cancellationToken,
+            ("@queueId", item.Id, DbType.Guid),
+            ("@tenantId", tenantId, DbType.Guid),
+            ("@leaseToken", item.LeaseToken, DbType.String),
+            ("@newResultId", Guid.NewGuid(), DbType.Guid),
+            ("@siteId", item.SiteId, DbType.Guid),
+            ("@requestedUrl", item.Url, DbType.String),
+            ("@finalUrl", Limit(analysis.RequestedUrl, 2048), DbType.String),
+            ("@httpStatus", statusCode.HasValue ? (object)(int)statusCode.Value : DBNull.Value, DbType.Int32),
+            ("@contentType", contentType is null ? DBNull.Value : contentType, DbType.String),
+            ("@title", analysis.Title, DbType.String),
+            ("@metaDescription", analysis.MetaDescription, DbType.String),
+            ("@canonicalUrl", Limit(analysis.CanonicalUrl, 2048), DbType.String),
+            ("@robots", Limit(analysis.Robots, 500), DbType.String),
+            ("@language", Limit(analysis.Language, 32), DbType.String),
+            ("@wordCount", analysis.WordCount, DbType.Int32),
+            ("@h1Count", analysis.H1Count, DbType.Int32),
+            ("@h2Count", analysis.H2Count, DbType.Int32),
+            ("@internalLinkCount", analysis.InternalLinkCount, DbType.Int32),
+            ("@externalLinkCount", analysis.ExternalLinkCount, DbType.Int32),
+            ("@imagesMissingAltCount", analysis.ImagesMissingAltCount, DbType.Int32),
+            ("@analysisJson", analysisJson, DbType.String));
+
+        return result is Guid id ? id : null;
+    }
+
+    private static async Task<bool> PersistNormalizedPageDataAsync(
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        ClaimedCrawl item,
+        Guid pageResultId,
+        HtmlPageAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            var hasLease = await ScalarInTransactionAsync(connection, transaction, """
+                SELECT CASE WHEN EXISTS
+                (
+                    SELECT 1 FROM dbo.crawl_queue
+                    WHERE id = @queueId
+                      AND tenant_id = @tenantId
+                      AND status = N'leased'
+                      AND lease_token = @leaseToken
+                ) THEN 1 ELSE 0 END;
+                """,
+                cancellationToken,
+                ("@queueId", item.Id, DbType.Guid),
+                ("@tenantId", tenantId, DbType.Guid),
+                ("@leaseToken", item.LeaseToken, DbType.String));
+
+            if (Convert.ToInt32(hasLease) != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+
+            await ExecuteInTransactionAsync(connection, transaction, """
+                DELETE FROM dbo.crawl_page_headings
+                    WHERE tenant_id = @tenantId AND page_result_id = @pageResultId;
+                DELETE FROM dbo.crawl_page_links
+                    WHERE tenant_id = @tenantId AND page_result_id = @pageResultId;
+                DELETE FROM dbo.crawl_page_images
+                    WHERE tenant_id = @tenantId AND page_result_id = @pageResultId;
+                DELETE FROM dbo.crawl_page_alternate_languages
+                    WHERE tenant_id = @tenantId AND page_result_id = @pageResultId;
+                DELETE FROM dbo.crawl_page_structured_data
+                    WHERE tenant_id = @tenantId AND page_result_id = @pageResultId;
+                """,
+                cancellationToken,
+                ("@tenantId", tenantId, DbType.Guid),
+                ("@pageResultId", pageResultId, DbType.Guid));
+
+            for (var index = 0; index < analysis.Headings.Count; index++)
+            {
+                var heading = analysis.Headings[index];
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT dbo.crawl_page_headings
+                        (id, tenant_id, page_result_id, position, level, heading_text)
+                    VALUES (@id, @tenantId, @pageResultId, @position, @level, @text);
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@pageResultId", pageResultId, DbType.Guid),
+                    ("@position", index, DbType.Int32),
+                    ("@level", Limit(heading.Level, 2), DbType.String),
+                    ("@text", heading.Text, DbType.String));
+            }
+
+            for (var index = 0; index < analysis.Links.Count; index++)
+            {
+                var link = analysis.Links[index];
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT dbo.crawl_page_links
+                        (id, tenant_id, page_result_id, position, url, anchor_text, rel, is_internal, is_nofollow)
+                    VALUES (@id, @tenantId, @pageResultId, @position, @url, @text, @rel, @internal, @nofollow);
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@pageResultId", pageResultId, DbType.Guid),
+                    ("@position", index, DbType.Int32),
+                    ("@url", Limit(link.Url, 2048), DbType.String),
+                    ("@text", link.Text, DbType.String),
+                    ("@rel", Limit(link.Rel, 500), DbType.String),
+                    ("@internal", link.IsInternal, DbType.Boolean),
+                    ("@nofollow", link.IsNoFollow, DbType.Boolean));
+            }
+
+            for (var index = 0; index < analysis.Images.Count; index++)
+            {
+                var image = analysis.Images[index];
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT dbo.crawl_page_images
+                        (id, tenant_id, page_result_id, position, url, alt_text, has_alt_attribute)
+                    VALUES (@id, @tenantId, @pageResultId, @position, @url, @alt, @hasAlt);
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@pageResultId", pageResultId, DbType.Guid),
+                    ("@position", index, DbType.Int32),
+                    ("@url", Limit(image.Url, 2048), DbType.String),
+                    ("@alt", image.Alt, DbType.String),
+                    ("@hasAlt", image.HasAltAttribute, DbType.Boolean));
+            }
+
+            for (var index = 0; index < analysis.AlternateLanguages.Count; index++)
+            {
+                var alternate = analysis.AlternateLanguages[index];
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT dbo.crawl_page_alternate_languages
+                        (id, tenant_id, page_result_id, position, language, url)
+                    VALUES (@id, @tenantId, @pageResultId, @position, @language, @url);
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@pageResultId", pageResultId, DbType.Guid),
+                    ("@position", index, DbType.Int32),
+                    ("@language", Limit(alternate.Language, 32), DbType.String),
+                    ("@url", Limit(alternate.Url, 2048), DbType.String));
+            }
+
+            for (var index = 0; index < analysis.StructuredData.Count; index++)
+            {
+                var structured = analysis.StructuredData[index];
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT dbo.crawl_page_structured_data
+                        (id, tenant_id, page_result_id, position, json_ld, types_json)
+                    VALUES (@id, @tenantId, @pageResultId, @position, @jsonLd, @typesJson);
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@pageResultId", pageResultId, DbType.Guid),
+                    ("@position", index, DbType.Int32),
+                    ("@jsonLd", structured.Json, DbType.String),
+                    ("@typesJson", JsonSerializer.Serialize(structured.Types), DbType.String));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task EnqueueDiscoveredLinksAsync(
+        AppDbContext db,
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        ClaimedCrawl item,
+        HtmlPageAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
+        if (item.Depth >= _options.MaxDepth)
+            return;
+
+        var currentCount = await db.CrawlQueueEntries
+            .CountAsync(entry => entry.SiteId == item.SiteId, cancellationToken);
+        var sourceUri = new Uri(analysis.RequestedUrl);
+
+        foreach (var link in analysis.Links)
+        {
+            if (currentCount >= _options.MaxPagesPerSite)
+                break;
+            if (!link.IsInternal || link.IsNoFollow ||
+                !Uri.TryCreate(sourceUri, link.Url, out var target) ||
+                target.AbsoluteUri.Length > 2048)
+                continue;
+
+            var normalizedUrl = NormalizeUrl(target);
+            try
+            {
+                var inserted = await ExecuteAsync(connection, """
+                    INSERT dbo.crawl_queue
+                        (id, tenant_id, site_id, url, normalized_url, discovered_from_url,
+                         depth, status, attempt_count, available_at, created_at)
+                    SELECT @id, @tenantId, @siteId, @url, @normalizedUrl, @sourceUrl,
+                           @depth, N'pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME()
+                    WHERE NOT EXISTS
+                    (
+                        SELECT 1 FROM dbo.crawl_queue
+                        WHERE site_id = @siteId AND normalized_url = @normalizedUrl
+                    );
+                    """,
+                    cancellationToken,
+                    ("@id", Guid.NewGuid(), DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@siteId", item.SiteId, DbType.Guid),
+                    ("@url", target.AbsoluteUri, DbType.String),
+                    ("@normalizedUrl", normalizedUrl, DbType.String),
+                    ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
+                    ("@depth", item.Depth + 1, DbType.Int32));
+
+                currentCount += inserted;
+            }
+            catch (SqlException exception) when (exception.Number is 2601 or 2627)
+            {
+                // Another worker won the race to insert this normalized URL.
+            }
+        }
+    }
+
+    private async Task RecordFailureAsync(
+        AppDbContext db,
+        Guid tenantId,
+        ClaimedCrawl item,
+        string errorCode,
+        string errorMessage,
+        bool retryable,
+        CancellationToken cancellationToken)
+    {
+        var shouldRetry = retryable && item.AttemptCount < _options.MaxAttempts;
+        var delaySeconds = Math.Min(900,
+            5 * Math.Pow(2, Math.Max(0, item.AttemptCount - 1)));
+        var safeMessage = errorMessage.Length <= 2000 ? errorMessage : errorMessage[..2000];
+
+        await WithTenantConnectionAsync(
+            db,
+            tenantId,
+            async connection =>
+            {
+                await ExecuteAsync(connection, """
+                    UPDATE dbo.crawl_queue
+                    SET status = @status,
+                        available_at = CASE WHEN @retry = 1
+                            THEN DATEADD(SECOND, @delaySeconds, SYSUTCDATETIME())
+                            ELSE available_at END,
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        last_error_code = @errorCode,
+                        last_error_message = @errorMessage,
+                        completed_at = CASE WHEN @retry = 0 THEN SYSUTCDATETIME() ELSE NULL END
+                    WHERE id = @id
+                      AND tenant_id = @tenantId
+                      AND status = N'leased'
+                      AND lease_token = @leaseToken;
+                    """,
+                    cancellationToken,
+                    ("@status", shouldRetry ? "pending" : "failed", DbType.String),
+                    ("@retry", shouldRetry ? 1 : 0, DbType.Int32),
+                    ("@delaySeconds", (int)delaySeconds, DbType.Int32),
+                    ("@errorCode", errorCode, DbType.String),
+                    ("@errorMessage", safeMessage, DbType.String),
+                    ("@id", item.Id, DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@leaseToken", item.LeaseToken, DbType.String));
+                return true;
+            },
+            cancellationToken);
+
+        logger.LogWarning(
+            "Crawl item {QueueId} {Outcome}. Error {ErrorCode}; attempt {Attempt}/{MaxAttempts}.",
+            item.Id, shouldRetry ? "scheduled for retry" : "marked failed",
+            errorCode, item.AttemptCount, _options.MaxAttempts);
+    }
+
+    private static bool IsRetryable(HttpStatusCode? status, string? errorCode)
+    {
+        if (status.HasValue && ((int)status.Value == 429 || (int)status.Value >= 500))
+            return true;
+        if (status.HasValue && (int)status.Value >= 400)
+            return false;
+
+        return errorCode is not ("INVALID_URL" or "UNSUPPORTED_URL" or
+            "NON_PUBLIC_HOST" or "NON_PUBLIC_ADDRESS" or "NON_PUBLIC_DNS_ANSWER" or
+            "PORT_NOT_ALLOWED" or "UNSUPPORTED_CONTENT_TYPE");
+    }
+
+    private static async Task<T> WithTenantConnectionAsync<T>(
+        AppDbContext db,
+        Guid tenantId,
+        Func<System.Data.Common.DbConnection, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var contextMayBeSet = false;
+        try
+        {
+            contextMayBeSet = true;
+            await DatabaseTenantSecurity.SetTenantAsync(db, tenantId, cancellationToken);
+            return await action(db.Database.GetDbConnection());
+        }
+        finally
+        {
+            try
+            {
+                if (contextMayBeSet)
+                    await DatabaseTenantSecurity.ClearTenantAsync(db, CancellationToken.None);
+            }
+            catch
+            {
+                if (db.Database.GetDbConnection() is SqlConnection sqlConnection)
+                    SqlConnection.ClearPool(sqlConnection);
+                throw;
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
+
+    private static async Task<object?> ScalarInTransactionAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private static async Task<int> ExecuteInTransactionAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<object?> ScalarAsync(
+        System.Data.Common.DbConnection connection,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private static async Task<int> ExecuteAsync(
+        System.Data.Common.DbConnection connection,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static void AddParameter(
+        System.Data.Common.DbCommand command,
+        string name,
+        object value,
+        DbType type)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.DbType = type;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
+
+    private static string Limit(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
+
+    private static string NormalizeUrl(Uri uri)
+    {
+        var builder = new UriBuilder(uri) { Fragment = string.Empty };
+        if ((builder.Scheme == Uri.UriSchemeHttp && builder.Port == 80) ||
+            (builder.Scheme == Uri.UriSchemeHttps && builder.Port == 443))
+            builder.Port = -1;
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private sealed record ClaimedCrawl(
+        Guid Id, Guid SiteId, string Url, int Depth, int AttemptCount, string LeaseToken);
+}

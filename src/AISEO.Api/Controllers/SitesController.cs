@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using AISEO.Api.Middleware;
 using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -8,6 +10,7 @@ namespace AISEO.Api.Controllers;
 
 [ApiController]
 [Authorize]
+[TenantScoped]
 [Route("api/v1/sites")]
 public sealed class SitesController(AppDbContext db, TenantContext tenantContext) : ControllerBase
 {
@@ -15,6 +18,7 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
     public async Task<IActionResult> List(CancellationToken ct)
     {
         var sites = await db.Sites.AsNoTracking()
+            .Where(x => x.Status != "archived")
             .OrderByDescending(x => x.CreatedAt)
             .Take(100)
             .ToListAsync(ct);
@@ -22,39 +26,134 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         return Ok(new { data = sites });
     }
 
-    public sealed record CreateSiteRequest(string Name, string Url, string CmsType = "wordpress");
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
+    {
+        var site = await db.Sites.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id && x.Status != "archived", ct);
+
+        return site is null
+            ? NotFound(new { error = new { code = "SITE_NOT_FOUND", message = "The requested site was not found." } })
+            : Ok(new { data = site });
+    }
+
+    public sealed record CreateSiteRequest(
+        [Required, StringLength(180, MinimumLength = 2)] string Name,
+        [Required, StringLength(2048)] string Url,
+        [Required, StringLength(40)] string CmsType = "wordpress");
+
+    public sealed record UpdateSiteRequest(
+        [Required, StringLength(180, MinimumLength = 2)] string Name);
 
     [HttpPost]
     public async Task<IActionResult> Create(CreateSiteRequest request, CancellationToken ct)
     {
-        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        if (!TryNormalizeUrl(request.Url, out var canonicalUrl, out var domain))
         {
-            ModelState.AddModelError(
-    "url",
-    "A valid HTTP or HTTPS URL is required."
-);
-
-return ValidationProblem(ModelState);
+            ModelState.AddModelError("url", "A valid HTTP or HTTPS URL is required.");
+            return ValidationProblem(ModelState);
         }
 
-        var domain = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
-            ? uri.Host[4..].ToLowerInvariant()
-            : uri.Host.ToLowerInvariant();
+        if (!string.Equals(request.CmsType, "wordpress", StringComparison.OrdinalIgnoreCase))
+        {
+            ModelState.AddModelError("cmsType", "Only WordPress sites are currently supported.");
+            return ValidationProblem(ModelState);
+        }
 
         var site = new Site
         {
-            TenantId = tenantContext.TenantId ?? throw new InvalidOperationException("Tenant context is missing."),
+            TenantId = tenantContext.TenantId
+                ?? throw new InvalidOperationException("Tenant context is missing."),
             Name = request.Name.Trim(),
-            CanonicalUrl = request.Url.TrimEnd('/'),
+            CanonicalUrl = canonicalUrl,
             NormalizedDomain = domain,
-            CmsType = request.CmsType,
+            CmsType = "wordpress",
             Status = "pending"
         };
 
         db.Sites.Add(site);
         await db.SaveChangesAsync(ct);
 
-        return CreatedAtAction(nameof(List), new { id = site.Id }, new { data = site });
+        return CreatedAtAction(nameof(GetById), new { id = site.Id }, new { data = site });
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(
+        Guid id,
+        UpdateSiteRequest request,
+        CancellationToken ct)
+    {
+        var site = await db.Sites
+            .FirstOrDefaultAsync(x => x.Id == id && x.Status != "archived", ct);
+
+        if (site is null)
+        {
+            return NotFound(new
+            {
+                error = new
+                {
+                    code = "SITE_NOT_FOUND",
+                    message = "The requested site was not found."
+                }
+            });
+        }
+
+        site.Name = request.Name.Trim();
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new { data = site });
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Archive(Guid id, CancellationToken ct)
+    {
+        var site = await db.Sites
+            .FirstOrDefaultAsync(x => x.Id == id && x.Status != "archived", ct);
+
+        if (site is null)
+        {
+            return NotFound(new
+            {
+                error = new
+                {
+                    code = "SITE_NOT_FOUND",
+                    message = "The requested site was not found."
+                }
+            });
+        }
+
+        // Soft-delete preserves license and audit relationships.
+        site.Status = "archived";
+        await db.SaveChangesAsync(ct);
+
+        return NoContent();
+    }
+
+    private static bool TryNormalizeUrl(
+        string value,
+        out string canonicalUrl,
+        out string normalizedDomain)
+    {
+        canonicalUrl = string.Empty;
+        normalizedDomain = string.Empty;
+
+        if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        var host = uri.IdnHost.ToLowerInvariant();
+        normalizedDomain = host.StartsWith("www.", StringComparison.Ordinal)
+            ? host[4..]
+            : host;
+
+        canonicalUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        if (canonicalUrl.Length == 0)
+            canonicalUrl = $"{uri.Scheme}://{uri.Authority}";
+
+        return true;
     }
 }

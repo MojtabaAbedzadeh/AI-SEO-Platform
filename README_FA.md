@@ -75,11 +75,14 @@ dotnet ef database update --project .\\src\\AISEO.Infrastructure\\AISEO.Infrastr
 برنامه باید با یک Login/Database User عادی اجرا شود؛ نه sysadmin و نه db_owner. اسکریپت RLS فعلاً فقط جدول‌های sites و licenses را پوشش می‌دهد. برای هر جدول tenant-owned جدید باید predicate اضافه شود.
 
 Middleware:
-- ابتدا عضویت فعال کاربر را بررسی می‌کند.
-- سپس transaction باز می‌کند.
-- `SESSION_CONTEXT('tenant_id')` را تنظیم می‌کند.
-- پس از اتمام درخواست آن را پاک می‌کند تا روی connection pool باقی نماند.
+- ابتدا فعال بودن حساب کاربر، عضویت فعال و فعال بودن Tenant را بررسی می‌کند.
+- پس از اعتبارسنجی، یک SQL connection را برای محدوده درخواست باز و ثابت نگه می‌دارد؛ از transaction سراسری برای کل درخواست استفاده نمی‌کند.
+- `SESSION_CONTEXT('tenant_id')` را روی همان connection تنظیم می‌کند.
+- در مسیر موفقیت، خطا و لغو درخواست، مقدار tenant را با توکن مستقل پاک‌سازی می‌کند.
+- اگر پاک‌سازی شکست بخورد، connection pool مربوط به آن connection را برای جلوگیری از استفاده مجدد ناامن پاک می‌کند.
 - EF Core Query Filter نیز همچنان به‌عنوان لایه اول جداسازی فعال است.
+- `UseRouting` پیش از Middleware اجرا می‌شود تا metadata مربوط به `[TenantScoped]` در دسترس باشد.
+- فقط endpointهای دارای `[TenantScoped]` وارد این مسیر می‌شوند؛ endpointهای عمومی مانند `/health` به انتخاب Tenant نیاز ندارند.
 
 ## Docker اختیاری
 اگر نمی‌خواهید از SQL Server نصب‌شده روی ویندوز استفاده کنید، سرویس SQL Server 2022 Developer در Compose با profile اختیاری قرار دارد. برای اجرای آن ابتدا متغیر MSSQL_SA_PASSWORD را در محیط تنظیم کنید و سپس:
@@ -88,9 +91,86 @@ docker compose -f .\\infrastructure\\docker\\docker-compose.yml --profile sqlser
 ```
 Redis نیز در Compose موجود است.
 
+## پیکربندی محرمانه و اجرای API
+- `ConnectionStrings:DefaultConnection` و `Jwt:SigningKey` را در User Secrets یا Environment Variables نگه دارید؛ هیچ secretای را در Git commit نکنید.
+- کلید JWT باید حداقل ۳۲ بایت باشد. برای اعتبارسنجی توکن‌ها، `Jwt:Issuer` و `Jwt:Audience` نیز باید در محیط اجرا مقداردهی شوند.
+- اجرای API در Development: `dotnet run --project .\\src\\AISEO.Api\\AISEO.Api.csproj`
+- بررسی سلامت سرویس: `https://localhost:<port>/health` یا آدرس HTTP نمایش‌داده‌شده در خروجی اجرا.
+
 ## نکات مهم
 - نسخه‌های بسته‌های Microsoft EF Core در این پروژه روی 10.0.15 هم‌تراز شده‌اند.
 - این بسته در محیط تولیدکننده Build نشده؛ پس از ادغام باید خروجی `dotnet restore`، `dotnet build` و تست اتصال به SQL Server بررسی شود.
 - Migration PostgreSQL و SQLهای PostgreSQL قبلی را روی SQL Server اجرا نکنید.
 - قبل از Production، RLS باید برای همه جداول tenant-owned تکمیل و با دو Tenant واقعی تست شود.
 - کلید JWT نمونه را با User Secrets یا Environment Variables جایگزین کنید.
+
+
+## مدیریت وب‌سایت‌ها
+
+تمام مسیرهای زیر نیازمند Bearer Token معتبر و هدر `X-Tenant-ID` هستند. سرور عضویت فعال کاربر در Tenant انتخاب‌شده را بررسی می‌کند و جداسازی داده‌ها با EF Core Query Filter و SQL Server RLS اعمال می‌شود.
+
+- `GET /api/v1/sites`: فهرست حداکثر ۱۰۰ سایت فعال/در انتظار فضای کاری انتخاب‌شده؛ سایت‌های آرشیوشده نمایش داده نمی‌شوند.
+- `GET /api/v1/sites/{id}`: جزئیات یک سایت در فضای کاری انتخاب‌شده.
+- `POST /api/v1/sites`: ثبت سایت جدید. در نسخه فعلی فقط CMS از نوع `wordpress` پذیرفته می‌شود و وضعیت اولیه `pending` است.
+- `PUT /api/v1/sites/{id}`: ویرایش نام سایت.
+- `DELETE /api/v1/sites/{id}`: آرشیو نرم‌افزاری سایت با وضعیت `archived`. رکورد فیزیکی حذف نمی‌شود تا روابط احتمالی مجوزها و سوابق حفظ شوند.
+
+نمونه ثبت سایت:
+```json
+{
+  "name": "My WordPress Site",
+  "url": "https://example.com",
+  "cmsType": "wordpress"
+}
+```
+
+نمونه ویرایش نام:
+```json
+{
+  "name": "Updated Site Name"
+}
+```
+
+## احراز هویت و مدیریت فضای کاری
+
+مسیرهای نسخه اول Authentication:
+- `POST /api/v1/auth/register`: ساخت حساب توسعه‌ای، ایجاد Tenant و عضویت اولیه با نقش `owner`.
+- `POST /api/v1/auth/login`: ورود با ایمیل و رمز عبور و دریافت JWT.
+- `GET /api/v1/auth/me`: دریافت مشخصات کاربر و فهرست Tenantهای فعال؛ نیازمند Bearer Token.
+
+نمونه بدنه ثبت‌نام در Development:
+```json
+{
+  "displayName": "Test User",
+  "email": "user@example.com",
+  "workspaceName": "My Workspace",
+  "password": "Use-A-Strong-Password-123!"
+}
+```
+
+نمونه ورود:
+```json
+{
+  "email": "user@example.com",
+  "password": "Use-A-Strong-Password-123!"
+}
+```
+
+پاسخ موفق شامل `accessToken`، نوع `Bearer`، زمان انقضا، اطلاعات کاربر و Tenantهای در دسترس است. برای فراخوانی APIهای Tenant-scoped، توکن را در هدر `Authorization: Bearer <token>` و شناسه Tenant انتخاب‌شده را در هدر `X-Tenant-ID` ارسال کنید. سرور عضویت و وضعیت حساب و Tenant را مجدداً بررسی می‌کند؛ ارسال شناسه Tenant به‌تنهایی مجوز دسترسی نیست.
+
+محدودیت‌های امنیتی نسخه فعلی:
+- رمز عبور حداقل ۱۲ کاراکتر و شامل حروف بزرگ، حروف کوچک، عدد و نماد است.
+- پس از ۵ تلاش ناموفق، حساب برای ۱۵ دقیقه قفل می‌شود.
+- درخواست‌های ورود و ثبت‌نام به ۱۰ درخواست در دقیقه برای هر IP محدود شده‌اند.
+- ثبت‌نام عمومی فعلاً فقط در محیط Development فعال است. در محیط‌های غیر Development، ثبت‌نام تا زمان پیکربندی سرویس ارسال و تأیید ایمیل با پاسخ 503 غیرفعال است.
+- در محیط‌های غیر Development، ورود به حساب نیازمند تأیید ایمیل است. جریان ارسال و تأیید ایمیل هنوز پیاده‌سازی نشده و پیش‌نیاز انتشار عمومی است.
+- Access Token فعلی ۳۰ دقیقه اعتبار دارد (قابل تنظیم با `Jwt:AccessTokenMinutes` و محدود به ۵ تا ۱۲۰ دقیقه). Refresh Token هنوز پیاده‌سازی نشده است.
+- ثبت‌نام در Development حساب و Tenant را فعال می‌کند و کاربر را با نقش `owner` عضو آن می‌کند؛ این رفتار را برای Production بدون تکمیل تأیید ایمیل و کنترل‌های ضدسوءاستفاده فعال نکنید.
+
+تنظیمات JWT موردنیاز:
+- `Jwt:SigningKey`: کلید محرمانه حداقل ۳۲ بایت.
+- `Jwt:Issuer`: صادرکننده توکن.
+- `Jwt:Audience`: مخاطب توکن.
+- `Jwt:AccessTokenMinutes`: اختیاری؛ پیش‌فرض ۳۰ دقیقه.
+
+این مقادیر را فقط در User Secrets یا Environment Variables نگهداری کنید و در Git commit نکنید.

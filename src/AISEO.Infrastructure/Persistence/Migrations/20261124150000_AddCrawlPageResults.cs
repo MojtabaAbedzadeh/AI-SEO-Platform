@@ -50,13 +50,15 @@ public sealed class AddCrawlPageResults : Migration
             """);
 
         migrationBuilder.Sql("""
-            ALTER SECURITY POLICY security.TenantIsolationPolicy
-                ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER INSERT,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE DELETE
-            WITH (STATE = ON);
+            EXEC(N'
+                ALTER SECURITY POLICY security.TenantIsolationPolicy
+                    ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER INSERT,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results AFTER UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_page_results BEFORE DELETE
+                WITH (STATE = ON);
+            ');
             """);
     }
 

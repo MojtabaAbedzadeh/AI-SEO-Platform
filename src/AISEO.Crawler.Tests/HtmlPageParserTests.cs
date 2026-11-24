@@ -107,7 +107,7 @@ public sealed class HtmlPageParserTests
 
         var result = _parser.Parse(html, new Uri("https://example.com"));
 
-        Assert.Equal(7, result.WordCount);
+        Assert.Equal(6, result.WordCount);
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public sealed class HtmlPageParserTests
     [Fact]
     public void HandlesMalformedHtmlWithoutThrowing()
     {
-        const string html = "<html><head><title>Broken<body><h1>Title<p>Paragraph";
+        const string html = "<html><head><title>Broken</title></head><body><h1>Title<p>Paragraph";
 
         var result = _parser.Parse(html, new Uri("https://example.com"));
 

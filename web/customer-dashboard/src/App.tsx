@@ -156,7 +156,13 @@ export default function App() {
     let live = true;
     currentUser(session).then((profile) => {
       if (!live) return;
-      const active = profile.tenants.some((item) => item.id === session.activeTenantId) ? session.activeTenantId : (profile.tenants[0]?.id ?? "");
+      if (!profile.user || !profile.user.id || !profile.user.email ||
+          typeof profile.user.displayName !== "string" || !Array.isArray(profile.tenants)) {
+        throw new Error("پاسخ اطلاعات حساب از سرور معتبر نیست.");
+      }
+      const active = profile.tenants.some((item) => item.id === session.activeTenantId)
+        ? session.activeTenantId
+        : (profile.tenants[0]?.id ?? session.activeTenantId);
       setAuth({ ...session, user: profile.user, tenants: profile.tenants, activeTenantId: active });
     }).catch(() => { if (live) logout(); });
     return () => { live = false; };

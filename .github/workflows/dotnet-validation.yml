@@ -57,6 +57,12 @@ jobs:
       - name: Build API
         run: dotnet build src/AISEO.Api/AISEO.Api.csproj --configuration Release --no-restore
 
+      - name: Restore Crawler
+        run: dotnet restore src/AISEO.Crawler/AISEO.Crawler.csproj
+
+      - name: Build Crawler
+        run: dotnet build src/AISEO.Crawler/AISEO.Crawler.csproj --configuration Release --no-restore
+
       - name: Restore Worker
         run: dotnet restore src/AISEO.Worker/AISEO.Worker.csproj
 

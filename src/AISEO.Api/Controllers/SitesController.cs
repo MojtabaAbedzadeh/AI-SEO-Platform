@@ -1,8 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using AISEO.Api.Middleware;
 using AISEO.Domain.Entities;
-using System.Security.Cryptography;
-using System.Text;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

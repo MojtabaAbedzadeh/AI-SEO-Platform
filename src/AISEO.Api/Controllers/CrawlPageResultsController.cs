@@ -33,6 +33,13 @@ public sealed class CrawlPageResultsController(
         JsonElement? SeoScoreDetails,
         DateTimeOffset CrawledAt);
 
+    public sealed record PageCollection<T>(int TotalCount, IReadOnlyList<T> Items);
+    public sealed record PageHeadingItem(string Level, string Text);
+    public sealed record PageLinkItem(string Url, string AnchorText, string Rel, bool IsInternal, bool IsNoFollow);
+    public sealed record PageImageItem(string Url, string AltText, bool HasAltAttribute);
+    public sealed record AlternateLanguageItem(string Language, string Url);
+    public sealed record StructuredDataItem(JsonElement JsonLd, IReadOnlyList<string> Types);
+
     [HttpGet]
     public async Task<IActionResult> List(
         Guid siteId,
@@ -158,65 +165,209 @@ public sealed class CrawlPageResultsController(
         if (connection.State != ConnectionState.Open)
             throw new InvalidOperationException("Tenant-scoped SQL connection is not open.");
 
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT
-                id,
-                crawl_queue_id,
-                requested_url,
-                final_url,
-                http_status,
-                content_type,
-                title,
-                meta_description,
-                canonical_url,
-                robots,
-                language,
-                word_count,
-                seo_score,
-                seo_coverage_percent,
-                seo_scoring_version,
-                seo_score_json,
-                analysis_json,
-                crawled_at
-            FROM dbo.crawl_page_results
-            WHERE tenant_id = @tenantId
-              AND site_id = @siteId
-              AND id = @pageResultId;
-            """;
+        Guid id;
+        Guid crawlQueueId;
+        string requestedUrl;
+        string finalUrl;
+        int? httpStatus;
+        string? contentType;
+        string title;
+        string metaDescription;
+        string canonicalUrl;
+        string robots;
+        string language;
+        int wordCount;
+        decimal? seoScore;
+        int seoCoveragePercent;
+        string seoScoringVersion;
+        JsonElement? seoScoreDetails;
+        JsonElement? analysis;
+        DateTimeOffset crawledAt;
 
-        AddParameter(command, "@tenantId", tenantId, DbType.Guid);
-        AddParameter(command, "@siteId", siteId, DbType.Guid);
-        AddParameter(command, "@pageResultId", pageResultId, DbType.Guid);
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT
+                    id,
+                    crawl_queue_id,
+                    requested_url,
+                    final_url,
+                    http_status,
+                    content_type,
+                    title,
+                    meta_description,
+                    canonical_url,
+                    robots,
+                    language,
+                    word_count,
+                    seo_score,
+                    seo_coverage_percent,
+                    seo_scoring_version,
+                    seo_score_json,
+                    analysis_json,
+                    crawled_at
+                FROM dbo.crawl_page_results
+                WHERE tenant_id = @tenantId
+                  AND site_id = @siteId
+                  AND id = @pageResultId;
+                """;
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-            return NotFound(new { error = new { code = "PAGE_RESULT_NOT_FOUND", message = "The requested page result was not found." } });
+            AddParameter(command, "@tenantId", tenantId, DbType.Guid);
+            AddParameter(command, "@siteId", siteId, DbType.Guid);
+            AddParameter(command, "@pageResultId", pageResultId, DbType.Guid);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                return NotFound(new { error = new { code = "PAGE_RESULT_NOT_FOUND", message = "The requested page result was not found." } });
+
+            id = reader.GetGuid(0);
+            crawlQueueId = reader.GetGuid(1);
+            requestedUrl = reader.GetString(2);
+            finalUrl = reader.GetString(3);
+            httpStatus = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4);
+            contentType = reader.IsDBNull(5) ? null : reader.GetString(5);
+            title = reader.GetString(6);
+            metaDescription = reader.GetString(7);
+            canonicalUrl = reader.GetString(8);
+            robots = reader.GetString(9);
+            language = reader.GetString(10);
+            wordCount = reader.GetInt32(11);
+            seoScore = reader.IsDBNull(12) ? (decimal?)null : reader.GetDecimal(12);
+            seoCoveragePercent = reader.GetInt32(13);
+            seoScoringVersion = reader.GetString(14);
+            seoScoreDetails = ReadJsonObject(reader.GetString(15), "scoringVersion");
+            analysis = ReadJsonObject(reader.GetString(16));
+            crawledAt = reader.GetFieldValue<DateTimeOffset>(17);
+        }
+
+        // Child collections are read after the parent reader is disposed. Every
+        // query is explicitly constrained by tenant and page-result identifiers.
+        // The API returns at most 100 ordered rows per collection to keep detail
+        // responses bounded while exposing the full collection count.
+        var headings = await ReadCollectionAsync(
+            connection,
+            """
+            SELECT TOP (100) level, heading_text, COUNT_BIG(*) OVER() AS total_count
+            FROM dbo.crawl_page_headings
+            WHERE tenant_id = @tenantId AND page_result_id = @pageResultId
+            ORDER BY position;
+            """,
+            tenantId, pageResultId,
+            reader => new PageHeadingItem(reader.GetString(0), reader.GetString(1)),
+            cancellationToken);
+
+        var links = await ReadCollectionAsync(
+            connection,
+            """
+            SELECT TOP (100) url, anchor_text, rel, is_internal, is_nofollow,
+                   COUNT_BIG(*) OVER() AS total_count
+            FROM dbo.crawl_page_links
+            WHERE tenant_id = @tenantId AND page_result_id = @pageResultId
+            ORDER BY position;
+            """,
+            tenantId, pageResultId,
+            reader => new PageLinkItem(
+                reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.GetBoolean(3), reader.GetBoolean(4)),
+            cancellationToken);
+
+        var images = await ReadCollectionAsync(
+            connection,
+            """
+            SELECT TOP (100) url, alt_text, has_alt_attribute,
+                   COUNT_BIG(*) OVER() AS total_count
+            FROM dbo.crawl_page_images
+            WHERE tenant_id = @tenantId AND page_result_id = @pageResultId
+            ORDER BY position;
+            """,
+            tenantId, pageResultId,
+            reader => new PageImageItem(
+                reader.GetString(0), reader.GetString(1), reader.GetBoolean(2)),
+            cancellationToken);
+
+        var alternateLanguages = await ReadCollectionAsync(
+            connection,
+            """
+            SELECT TOP (100) language, url, COUNT_BIG(*) OVER() AS total_count
+            FROM dbo.crawl_page_alternate_languages
+            WHERE tenant_id = @tenantId AND page_result_id = @pageResultId
+            ORDER BY position;
+            """,
+            tenantId, pageResultId,
+            reader => new AlternateLanguageItem(reader.GetString(0), reader.GetString(1)),
+            cancellationToken);
+
+        var structuredData = await ReadCollectionAsync(
+            connection,
+            """
+            SELECT TOP (100) json_ld, types_json, COUNT_BIG(*) OVER() AS total_count
+            FROM dbo.crawl_page_structured_data
+            WHERE tenant_id = @tenantId AND page_result_id = @pageResultId
+            ORDER BY position;
+            """,
+            tenantId, pageResultId,
+            reader => new StructuredDataItem(
+                JsonDocument.Parse(reader.GetString(0)).RootElement.Clone(),
+                JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? Array.Empty<string>()),
+            cancellationToken);
 
         return Ok(new
         {
             data = new
             {
-                id = reader.GetGuid(0),
-                crawlQueueId = reader.GetGuid(1),
-                requestedUrl = reader.GetString(2),
-                finalUrl = reader.GetString(3),
-                httpStatus = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4),
-                contentType = reader.IsDBNull(5) ? null : reader.GetString(5),
-                title = reader.GetString(6),
-                metaDescription = reader.GetString(7),
-                canonicalUrl = reader.GetString(8),
-                robots = reader.GetString(9),
-                language = reader.GetString(10),
-                wordCount = reader.GetInt32(11),
-                seoScore = reader.IsDBNull(12) ? (decimal?)null : reader.GetDecimal(12),
-                seoCoveragePercent = reader.GetInt32(13),
-                seoScoringVersion = reader.GetString(14),
-                seoScoreDetails = ReadJsonObject(reader.GetString(15), "scoringVersion"),
-                analysis = ReadJsonObject(reader.GetString(16)),
-                crawledAt = reader.GetFieldValue<DateTimeOffset>(17)
+                id,
+                crawlQueueId,
+                requestedUrl,
+                finalUrl,
+                httpStatus,
+                contentType,
+                title,
+                metaDescription,
+                canonicalUrl,
+                robots,
+                language,
+                wordCount,
+                seoScore,
+                seoCoveragePercent,
+                seoScoringVersion,
+                seoScoreDetails,
+                analysis,
+                crawledAt,
+                headings,
+                links,
+                images,
+                alternateLanguages,
+                structuredData
             }
         });
+    }
+
+    private static async Task<PageCollection<T>> ReadCollectionAsync<T>(
+        DbConnection connection,
+        string sql,
+        Guid tenantId,
+        Guid pageResultId,
+        Func<DbDataReader, T> map,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        AddParameter(command, "@tenantId", tenantId, DbType.Guid);
+        AddParameter(command, "@pageResultId", pageResultId, DbType.Guid);
+
+        var items = new List<T>();
+        long totalCount = 0;
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            totalCount = reader.GetInt64(reader.FieldCount - 1);
+            items.Add(map(reader));
+        }
+
+        return new PageCollection<T>(
+            (int)Math.Min(totalCount, int.MaxValue),
+            items);
     }
 
     private static JsonElement? ReadJsonObject(string json, string? requiredProperty = null)

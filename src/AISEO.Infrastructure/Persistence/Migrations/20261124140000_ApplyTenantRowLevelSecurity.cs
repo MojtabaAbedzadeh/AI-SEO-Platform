@@ -38,25 +38,27 @@ public sealed class ApplyTenantRowLevelSecurity : Migration
             """);
 
         migrationBuilder.Sql("""
-            CREATE SECURITY POLICY security.TenantIsolationPolicy
-                ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites AFTER INSERT,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites AFTER UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites BEFORE UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites BEFORE DELETE,
+            EXEC(N'
+                CREATE SECURITY POLICY security.TenantIsolationPolicy
+                    ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites AFTER INSERT,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites AFTER UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites BEFORE UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.sites BEFORE DELETE,
 
-                ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses AFTER INSERT,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses AFTER UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses BEFORE UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses BEFORE DELETE,
+                    ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses AFTER INSERT,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses AFTER UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses BEFORE UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.licenses BEFORE DELETE,
 
-                ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue AFTER INSERT,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue AFTER UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue BEFORE UPDATE,
-                ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue BEFORE DELETE
-            WITH (STATE = ON, SCHEMABINDING = ON);
+                    ADD FILTER PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue AFTER INSERT,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue AFTER UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue BEFORE UPDATE,
+                    ADD BLOCK PREDICATE security.fn_tenant_access(tenant_id) ON dbo.crawl_queue BEFORE DELETE
+                WITH (STATE = ON);
+            ');
             """);
     }
 

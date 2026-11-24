@@ -15,6 +15,7 @@ on:
       - feature/sqlserver-tenant-rls
       - test/real-migration-rls
       - feature/durable-crawl-worker
+      - feature/seo-scoring-core
   push:
     branches:
       - main
@@ -24,12 +25,13 @@ on:
       - feature/crawler-pinned-http-transport
       - feature/html-page-analysis
       - feature/durable-crawl-worker
+      - feature/seo-scoring-core
 
 permissions:
   contents: read
 
 concurrency:
-  group: dotnet-validation-${{ github.workflow }}-${{ github.ref }}
+  group: dotnet-validation-\${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -82,16 +84,19 @@ jobs:
       - name: Build Worker
         run: dotnet build src/AISEO.Worker/AISEO.Worker.csproj --configuration Release --no-restore
 
+      - name: Build solution
+        run: dotnet build AISEO.sln --configuration Release
+
       - name: Run automated tests when test projects exist
         shell: bash
         run: |
           mapfile -t test_projects < <(find src -type f \( -name '*Tests.csproj' -o -name '*.Tests.csproj' \) | sort)
-          if [ "${#test_projects[@]}" -eq 0 ]; then
+          if [ "\${#test_projects[@]}" -eq 0 ]; then
             echo "::warning::No automated test projects found under src/. Build validation passed, but test coverage is not established."
             exit 0
           fi
 
-          for project in "${test_projects[@]}"; do
-            echo "Running tests in ${project}"
-            dotnet test "${project}" --configuration Release
+          for project in "\${test_projects[@]}"; do
+            echo "Running tests in \${project}"
+            dotnet test "\${project}" --configuration Release
           done

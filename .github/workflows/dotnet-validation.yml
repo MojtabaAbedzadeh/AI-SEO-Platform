@@ -6,11 +6,15 @@ on:
       - main
       - feature/tenant-security-hardening
       - feature/stage-0-stabilization
+      - feature/crawler-ssrf-protection
+      - feature/crawler-pinned-http-transport
   push:
     branches:
       - main
       - feature/tenant-security-hardening
       - feature/stage-0-stabilization
+      - feature/crawler-ssrf-protection
+      - feature/crawler-pinned-http-transport
 
 permissions:
   contents: read

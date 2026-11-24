@@ -77,6 +77,83 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         return CreatedAtAction(nameof(GetById), new { id = site.Id }, new { data = site });
     }
 
+    [HttpPost("{id:guid}/crawl")]
+    public async Task<IActionResult> StartCrawl(Guid id, CancellationToken ct)
+    {
+        var site = await db.Sites
+            .FirstOrDefaultAsync(x => x.Id == id && x.Status != "archived", ct);
+
+        if (site is null)
+        {
+            return NotFound(new
+            {
+                error = new
+                {
+                    code = "SITE_NOT_FOUND",
+                    message = "The requested site was not found."
+                }
+            });
+        }
+
+        if (!Uri.TryCreate(site.CanonicalUrl, UriKind.Absolute, out var startUri))
+        {
+            return Conflict(new
+            {
+                error = new
+                {
+                    code = "SITE_URL_INVALID",
+                    message = "The configured site URL is invalid."
+                }
+            });
+        }
+
+        var normalizedUrl = NormalizeCrawlUrl(startUri);
+        var existing = await db.CrawlQueueEntries
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x =>
+                x.SiteId == site.Id &&
+                x.NormalizedUrl == normalizedUrl &&
+                (x.Status == "pending" || x.Status == "leased"), ct);
+
+        if (existing is not null)
+        {
+            return Accepted(new
+            {
+                data = new
+                {
+                    crawlQueueEntryId = existing.Id,
+                    status = existing.Status,
+                    duplicate = true
+                }
+            });
+        }
+
+        var entry = new CrawlQueueEntry
+        {
+            TenantId = tenantContext.TenantId
+                ?? throw new InvalidOperationException("Tenant context is missing."),
+            SiteId = site.Id,
+            Url = startUri.AbsoluteUri,
+            NormalizedUrl = normalizedUrl,
+            Depth = 0,
+            Status = "pending",
+            AvailableAt = DateTimeOffset.UtcNow
+        };
+
+        db.CrawlQueueEntries.Add(entry);
+        await db.SaveChangesAsync(ct);
+
+        return Accepted(new
+        {
+            data = new
+            {
+                crawlQueueEntryId = entry.Id,
+                status = entry.Status,
+                duplicate = false
+            }
+        });
+    }
+
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(
         Guid id,
@@ -127,6 +204,18 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         await db.SaveChangesAsync(ct);
 
         return NoContent();
+    }
+
+    private static string NormalizeCrawlUrl(Uri uri)
+    {
+        var builder = new UriBuilder(uri) { Fragment = string.Empty };
+        if ((builder.Scheme == Uri.UriSchemeHttp && builder.Port == 80) ||
+            (builder.Scheme == Uri.UriSchemeHttps && builder.Port == 443))
+        {
+            builder.Port = -1;
+        }
+
+        return builder.Uri.AbsoluteUri;
     }
 
     private static bool TryNormalizeUrl(

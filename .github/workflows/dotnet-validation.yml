@@ -11,6 +11,7 @@ on:
       - feature/html-page-analysis
       - feature/html-structured-data
       - feature/crawl-frontier-core
+      - feature/durable-crawl-queue
   push:
     branches:
       - main

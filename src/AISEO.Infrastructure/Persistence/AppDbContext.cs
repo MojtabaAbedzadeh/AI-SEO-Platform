@@ -15,6 +15,7 @@ public sealed class AppDbContext(
     public DbSet<TenantMembership> TenantMemberships => Set<TenantMembership>();
     public DbSet<Site> Sites => Set<Site>();
     public DbSet<License> Licenses => Set<License>();
+    public DbSet<CrawlQueueEntry> CrawlQueueEntries => Set<CrawlQueueEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -142,6 +143,50 @@ public sealed class AppDbContext(
                 .WithMany()
                 .HasForeignKey(x => x.TenantId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+
+        // Durable crawl queue
+        builder.Entity<CrawlQueueEntry>(e =>
+        {
+            e.ToTable("crawl_queue");
+            e.HasKey(x => x.Id);
+
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.TenantId).HasColumnName("tenant_id");
+            e.Property(x => x.SiteId).HasColumnName("site_id");
+            e.Property(x => x.Url).HasColumnName("url").HasMaxLength(2048).IsRequired();
+            e.Property(x => x.NormalizedUrl).HasColumnName("normalized_url").HasMaxLength(2048).IsRequired();
+            e.Property(x => x.DiscoveredFromUrl).HasColumnName("discovered_from_url").HasMaxLength(2048);
+            e.Property(x => x.Depth).HasColumnName("depth");
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(24).IsRequired();
+            e.Property(x => x.AttemptCount).HasColumnName("attempt_count");
+            e.Property(x => x.AvailableAt).HasColumnName("available_at");
+            e.Property(x => x.LeaseToken).HasColumnName("lease_token").HasMaxLength(64);
+            e.Property(x => x.LeaseExpiresAt).HasColumnName("lease_expires_at");
+            e.Property(x => x.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(64);
+            e.Property(x => x.LastErrorMessage).HasColumnName("last_error_message").HasMaxLength(2000);
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.StartedAt).HasColumnName("started_at");
+            e.Property(x => x.CompletedAt).HasColumnName("completed_at");
+
+            e.HasIndex(x => new { x.SiteId, x.NormalizedUrl })
+                .IsUnique()
+                .HasDatabaseName("UX_crawl_queue_site_url");
+            e.HasIndex(x => new { x.TenantId, x.Status, x.AvailableAt })
+                .HasDatabaseName("IX_crawl_queue_claim");
+            e.HasIndex(x => new { x.Status, x.LeaseExpiresAt })
+                .HasDatabaseName("IX_crawl_queue_expired_lease");
+
+            e.HasQueryFilter(x =>
+                tenantContext.TenantId != null &&
+                x.TenantId == tenantContext.TenantId);
+
+            e.HasOne<Site>()
+                .WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.SiteId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id })
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // Licenses

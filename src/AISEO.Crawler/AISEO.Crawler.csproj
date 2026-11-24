@@ -3,4 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>AISEO.Crawler</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.9.1" />
+  </ItemGroup>
 </Project>

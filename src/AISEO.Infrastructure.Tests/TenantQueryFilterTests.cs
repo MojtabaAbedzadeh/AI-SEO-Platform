@@ -1,6 +1,7 @@
 using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Xunit;
 
 namespace AISEO.Infrastructure.Tests;
 

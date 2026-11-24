@@ -75,6 +75,17 @@ function severityClass(value: string | number) {
   if (key === "1" || key === "low") return "low";
   return "info";
 }
+
+function categoryText(value: string | number) {
+  return ({
+    "0": "فنی", technical: "فنی",
+    "1": "متادیتا", metadata: "متادیتا",
+    "2": "کیفیت محتوا", contentquality: "کیفیت محتوا",
+    "3": "سرفصل‌ها", headings: "سرفصل‌ها",
+    "4": "تصاویر", images: "تصاویر",
+    "5": "لینک‌ها", links: "لینک‌ها"
+  } as Record<string, string>)[String(value).toLowerCase()] ?? "سایر";
+}
 function issuesFrom(pages: Page[]) {
   return pages.flatMap((page) => {
     const data = page.seoScoreDetails;
@@ -290,5 +301,108 @@ function AddSiteModal({ close, submit }: { close: () => void; submit: (input: { 
 }
 
 function DetailModal({ data, close }: { data: PageDetail; close: () => void }) {
-  return <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}><div className="modal detail-modal"><div className="modal-head"><div><span className="kicker">گزارش صفحه</span><h3>{data.title || "بدون عنوان"}</h3></div><button className="icon" onClick={close}><X size={18} /></button></div><a className="detail-url" href={data.finalUrl} target="_blank" rel="noreferrer" dir="ltr">{data.finalUrl} <ExternalLink size={13} /></a><div className="detail-metrics"><div><b>{scoreText(data.seoScore)}</b><small>امتیاز از ۱۰۰</small></div><div><b>{data.seoCoveragePercent.toLocaleString("fa-IR")}٪</b><small>پوشش ارزیابی</small></div><div><b>{data.wordCount.toLocaleString("fa-IR")}</b><small>تعداد کلمات</small></div><div><b>{data.httpStatus ?? "—"}</b><small>کد پاسخ</small></div></div><h4>اطلاعات صفحه</h4><div className="detail-fields"><div><small>توضیحات متا</small><p>{data.metaDescription || "ثبت نشده"}</p></div><div><small>Canonical</small><p dir="ltr">{data.canonicalUrl || "ثبت نشده"}</p></div><div><small>زبان</small><p>{data.language || "—"}</p></div><div><small>Robots</small><p>{data.robots || "—"}</p></div></div><small className="detail-foot">نسخه موتور امتیازدهی: {data.seoScoringVersion || "—"} · زمان خزش: {dateText(data.crawledAt)}</small></div></div>;
+  const categories = data.seoScoreDetails?.categories ?? [];
+  const pageIssues = data.seoScoreDetails?.issues ?? [];
+  const headings = data.headings?.items ?? [];
+  const links = data.links?.items ?? [];
+  const images = data.images?.items ?? [];
+  const alternateLanguages = data.alternateLanguages?.items ?? [];
+  const structuredData = data.structuredData?.items ?? [];
+
+  return <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div className="modal detail-modal">
+      <div className="modal-head">
+        <div><span className="kicker">گزارش صفحه</span><h3>{data.title || "بدون عنوان"}</h3></div>
+        <button className="icon" onClick={close}><X size={18} /></button>
+      </div>
+      <a className="detail-url" href={data.finalUrl} target="_blank" rel="noreferrer" dir="ltr">{data.finalUrl} <ExternalLink size={13} /></a>
+      <div className="detail-metrics">
+        <div><b>{scoreText(data.seoScore)}</b><small>امتیاز از ۱۰۰</small></div>
+        <div><b>{data.seoCoveragePercent.toLocaleString("fa-IR")}٪</b><small>پوشش ارزیابی</small></div>
+        <div><b>{data.wordCount.toLocaleString("fa-IR")}</b><small>تعداد کلمات</small></div>
+        <div><b>{data.httpStatus ?? "—"}</b><small>کد پاسخ</small></div>
+      </div>
+
+      <h4>اطلاعات صفحه</h4>
+      <div className="detail-fields">
+        <div><small>توضیحات متا</small><p>{data.metaDescription || "ثبت نشده"}</p></div>
+        <div><small>Canonical</small><p dir="ltr">{data.canonicalUrl || "ثبت نشده"}</p></div>
+        <div><small>زبان</small><p>{data.language || "—"}</p></div>
+        <div><small>Robots</small><p>{data.robots || "—"}</p></div>
+        <div><small>نوع محتوا</small><p>{data.contentType || "—"}</p></div>
+        <div><small>URL درخواست‌شده</small><p dir="ltr">{data.requestedUrl}</p></div>
+      </div>
+
+      {categories.length > 0 && <>
+        <h4>امتیاز دسته‌بندی‌های سئو</h4>
+        <div className="detail-categories">
+          {categories.map((category, index) => <div className="detail-category" key={String(category.category) + index}>
+            <span>{categoryText(category.category)}</span>
+            <b>{scoreText(category.score)}</b>
+            <small>پوشش {category.coveragePercent.toLocaleString("fa-IR")}٪ · {category.applicableRules.toLocaleString("fa-IR")} از {category.totalScoringRules.toLocaleString("fa-IR")} قانون</small>
+          </div>)}
+        </div>
+      </>}
+
+      {pageIssues.length > 0 && <>
+        <h4>مشکلات شناسایی‌شده ({pageIssues.length.toLocaleString("fa-IR")})</h4>
+        <div className="detail-collection">
+          {pageIssues.map((issue, index) => <article className="issue" key={issue.code + index}>
+            <span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={16} /></span>
+            <div><div className="issue-title"><b>{issue.message}</b><i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i></div>
+              <p>{issue.recommendation}</p>
+              {issue.evidence && <small>شواهد: {issue.evidence}</small>}
+            </div>
+          </article>)}
+        </div>
+      </>}
+
+      <h4>سرفصل‌های صفحه ({(data.headings?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
+      {headings.length ? <div className="detail-collection">
+        {headings.map((heading, index) => <div className="detail-row" key={heading.level + index}>
+          <b>{heading.level}</b><span>{heading.text || "بدون متن"}</span>
+        </div>)}
+        {(data.headings?.totalCount ?? 0) > headings.length && <small className="detail-limit">۱۰۰ مورد نخست نمایش داده شده است.</small>}
+      </div> : <p className="detail-empty">سرفصلی برای این صفحه ثبت نشده است.</p>}
+
+      <h4>تصاویر ({(data.images?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
+      {images.length ? <div className="detail-collection">
+        {images.map((image, index) => <div className="detail-row detail-image" key={image.url + index}>
+          <span className={image.hasAltAttribute && image.altText.trim() ? "alt-ok" : "alt-missing"}>{image.hasAltAttribute && image.altText.trim() ? "Alt دارد" : "Alt ناقص"}</span>
+          <div><b>{image.altText || "بدون متن جایگزین"}</b><a href={image.url} target="_blank" rel="noreferrer" dir="ltr">{image.url}</a></div>
+        </div>)}
+        {(data.images?.totalCount ?? 0) > images.length && <small className="detail-limit">۱۰۰ مورد نخست نمایش داده شده است.</small>}
+      </div> : <p className="detail-empty">تصویری برای این صفحه ثبت نشده است.</p>}
+
+      <h4>لینک‌ها ({(data.links?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
+      {links.length ? <div className="detail-collection">
+        {links.map((link, index) => <div className="detail-row detail-link" key={link.url + index}>
+          <span>{link.isInternal ? "داخلی" : "خارجی"}{link.isNoFollow ? " · Nofollow" : ""}</span>
+          <div><b>{link.anchorText || "بدون متن لنگر"}</b><a href={link.url} target="_blank" rel="noreferrer" dir="ltr">{link.url}</a></div>
+        </div>)}
+        {(data.links?.totalCount ?? 0) > links.length && <small className="detail-limit">۱۰۰ مورد نخست نمایش داده شده است.</small>}
+      </div> : <p className="detail-empty">لینکی برای این صفحه ثبت نشده است.</p>}
+
+      {alternateLanguages.length > 0 && <>
+        <h4>زبان‌های جایگزین ({(data.alternateLanguages?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
+        <div className="detail-collection">
+          {alternateLanguages.map((item, index) => <div className="detail-row" key={item.language + item.url + index}>
+            <b>{item.language}</b><a href={item.url} target="_blank" rel="noreferrer" dir="ltr">{item.url}</a>
+          </div>)}
+        </div>
+      </>}
+
+      {structuredData.length > 0 && <>
+        <h4>داده‌های ساختاریافته ({(data.structuredData?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
+        <div className="detail-collection">
+          {structuredData.map((item, index) => <details className="structured-item" key={index}>
+            <summary>{item.types.length ? item.types.join("، ") : "نوع نامشخص"}</summary>
+            <pre dir="ltr">{JSON.stringify(item.jsonLd, null, 2)}</pre>
+          </details>)}
+        </div>
+      </>}
+
+      <small className="detail-foot">نسخه موتور امتیازدهی: {data.seoScoringVersion || "—"} · زمان خزش: {dateText(data.crawledAt)}</small>
+    </div>
+  </div>;
 }

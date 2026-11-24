@@ -1,0 +1,23 @@
+# Crawl URL frontier
+
+The crawl frontier is a bounded, in-memory queue for a single site origin.
+
+## Current behavior
+
+- Starts with the configured site URL at depth zero.
+- Accepts only absolute HTTP/HTTPS links on the exact same origin (scheme, host and port).
+- Normalizes fragments and default ports for deduplication while preserving query strings.
+- Skips `nofollow` links by default; this can be configured.
+- Enforces maximum depth and unique page count.
+- Uses breadth-first ordering and preserves discovery order at equal depth.
+- Exposes a snapshot of discovered, pending, dequeued and rejected counts.
+
+## Deliberate boundaries
+
+This is an in-memory frontier, not a durable distributed queue. A process restart loses pending URLs. It does not yet parse robots.txt, honor crawl-delay, discover sitemaps, persist crawl state, or coordinate multiple workers. Those concerns must be added before production crawling.
+
+## Test
+
+```powershell
+dotnet test src/AISEO.Crawler.Tests/AISEO.Crawler.Tests.csproj --configuration Release
+```

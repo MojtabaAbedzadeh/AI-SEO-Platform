@@ -1,6 +1,7 @@
 using System.Data;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using AISEO.Crawler.Http;
 using AISEO.Crawler.Parsing;
 using AISEO.Infrastructure.Persistence;
@@ -122,6 +123,17 @@ public sealed class DurableCrawlWorker(
                 tenantId,
                 async connection =>
                 {
+                    var persisted = await PersistPageResultAsync(
+                        connection, tenantId, item, fetch.StatusCode, fetch.ContentType,
+                        analysis, cancellationToken);
+                    if (!persisted)
+                    {
+                        logger.LogWarning(
+                            "Lease was lost before persisting page result for crawl item {QueueId}.",
+                            item.Id);
+                        return true;
+                    }
+
                     await EnqueueDiscoveredLinksAsync(
                         db, connection, tenantId, item, analysis, cancellationToken);
 
@@ -215,6 +227,98 @@ public sealed class DurableCrawlWorker(
         return new ClaimedCrawl(
             reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
             reader.GetInt32(3), reader.GetInt32(4), reader.GetString(5));
+    }
+
+
+    private static async Task<bool> PersistPageResultAsync(
+        System.Data.Common.DbConnection connection,
+        Guid tenantId,
+        ClaimedCrawl item,
+        HttpStatusCode? statusCode,
+        string? contentType,
+        HtmlPageAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
+        var analysisJson = JsonSerializer.Serialize(analysis);
+        var result = await ScalarAsync(connection, """
+            IF EXISTS
+            (
+                SELECT 1 FROM dbo.crawl_queue
+                WHERE id = @queueId
+                  AND tenant_id = @tenantId
+                  AND status = N'leased'
+                  AND lease_token = @leaseToken
+            )
+            BEGIN
+                UPDATE dbo.crawl_page_results
+                SET site_id = @siteId,
+                    requested_url = @requestedUrl,
+                    final_url = @finalUrl,
+                    http_status = @httpStatus,
+                    content_type = @contentType,
+                    title = @title,
+                    meta_description = @metaDescription,
+                    canonical_url = @canonicalUrl,
+                    robots = @robots,
+                    language = @language,
+                    word_count = @wordCount,
+                    h1_count = @h1Count,
+                    h2_count = @h2Count,
+                    internal_link_count = @internalLinkCount,
+                    external_link_count = @externalLinkCount,
+                    images_missing_alt_count = @imagesMissingAltCount,
+                    analysis_json = @analysisJson,
+                    crawled_at = SYSUTCDATETIME()
+                WHERE crawl_queue_id = @queueId;
+
+                IF @@ROWCOUNT = 0
+                BEGIN
+                    INSERT dbo.crawl_page_results
+                    (
+                        id, tenant_id, site_id, crawl_queue_id, requested_url, final_url,
+                        http_status, content_type, title, meta_description, canonical_url,
+                        robots, language, word_count, h1_count, h2_count,
+                        internal_link_count, external_link_count, images_missing_alt_count,
+                        analysis_json, crawled_at
+                    )
+                    VALUES
+                    (
+                        @resultId, @tenantId, @siteId, @queueId, @requestedUrl, @finalUrl,
+                        @httpStatus, @contentType, @title, @metaDescription, @canonicalUrl,
+                        @robots, @language, @wordCount, @h1Count, @h2Count,
+                        @internalLinkCount, @externalLinkCount, @imagesMissingAltCount,
+                        @analysisJson, SYSUTCDATETIME()
+                    );
+                END;
+                SELECT 1;
+            END
+            ELSE
+                SELECT 0;
+            """,
+            cancellationToken,
+            ("@queueId", item.Id, DbType.Guid),
+            ("@tenantId", tenantId, DbType.Guid),
+            ("@leaseToken", item.LeaseToken, DbType.String),
+            ("@resultId", Guid.NewGuid(), DbType.Guid),
+            ("@siteId", item.SiteId, DbType.Guid),
+            ("@requestedUrl", item.Url, DbType.String),
+            ("@finalUrl", analysis.RequestedUrl, DbType.String),
+            ("@httpStatus", statusCode.HasValue ? (object)(int)statusCode.Value : DBNull.Value, DbType.Int32),
+            ("@contentType", contentType is null ? DBNull.Value : contentType, DbType.String),
+            ("@title", analysis.Title, DbType.String),
+            ("@metaDescription", analysis.MetaDescription, DbType.String),
+            ("@canonicalUrl", analysis.CanonicalUrl, DbType.String),
+            ("@robots", analysis.Robots, DbType.String),
+            ("@language", analysis.Language, DbType.String),
+            ("@wordCount", analysis.WordCount, DbType.Int32),
+            ("@h1Count", analysis.H1Count, DbType.Int32),
+            ("@h2Count", analysis.H2Count, DbType.Int32),
+            ("@internalLinkCount", analysis.InternalLinkCount, DbType.Int32),
+            ("@externalLinkCount", analysis.ExternalLinkCount, DbType.Int32),
+            ("@imagesMissingAltCount", analysis.ImagesMissingAltCount, DbType.Int32),
+            ("@analysisJson", analysisJson, DbType.String));
+
+        return Convert.ToInt32(result) == 1;
     }
 
     private async Task EnqueueDiscoveredLinksAsync(
@@ -371,6 +475,20 @@ public sealed class DurableCrawlWorker(
                 await db.Database.CloseConnectionAsync();
             }
         }
+    }
+
+
+    private static async Task<object?> ScalarAsync(
+        System.Data.Common.DbConnection connection,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value, DbType Type)[] parameters)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            AddParameter(command, parameter.Name, parameter.Value, parameter.Type);
+        return await command.ExecuteScalarAsync(cancellationToken);
     }
 
     private static async Task<int> ExecuteAsync(

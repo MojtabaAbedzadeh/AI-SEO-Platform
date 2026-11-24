@@ -22,12 +22,12 @@
 4. استخراج شناسه کاربر از Claim.
 5. بررسی عضویت فعال کاربر در Tenant انتخاب‌شده.
 6. بررسی فعال بودن Tenant.
-7. آغاز تراکنش درخواست.
-8. تنظیم SQL Server `SESSION_CONTEXT('tenant_id')`.
-9. اجرای endpoint با TenantContext و EF Query Filter فعال.
-10. پاک‌سازی SESSION_CONTEXT پیش از پایان استفاده از اتصال.
-11. Commit یا Rollback بر اساس نتیجه درخواست.
-12. پاک‌سازی TenantContext در finally.
+7. باز کردن و ثابت نگه‌داشتن یک اتصال SQL برای محدوده درخواست.
+8. تنظیم SQL Server `SESSION_CONTEXT('tenant_id')` روی همان اتصال.
+9. اجرای endpoint با TenantContext و EF Query Filter فعال؛ بدون تراکنش سراسری درخواست.
+10. پاک‌سازی SESSION_CONTEXT در finally، حتی در خطا یا لغو درخواست.
+11. در صورت شکست پاک‌سازی، خارج کردن اتصال از pool با ClearPool.
+12. بستن اتصال و پاک‌سازی TenantContext در finally.
 
 ### 3. SQL Server RLS
 

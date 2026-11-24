@@ -16,6 +16,7 @@ on:
       - test/real-migration-rls
       - feature/durable-crawl-worker
       - feature/seo-scoring-core
+      - feature/seo-scoring-persistence
   push:
     branches:
       - main
@@ -26,6 +27,7 @@ on:
       - feature/html-page-analysis
       - feature/durable-crawl-worker
       - feature/seo-scoring-core
+      - feature/seo-scoring-persistence
 
 permissions:
   contents: read

@@ -79,6 +79,19 @@ public sealed class RealMigrationRlsTests
                 WHERE sp.name = N'TenantIsolationPolicy';
                 """));
 
+            Assert.Equal(4, await ScalarIntAsync(connection, """
+                SELECT COUNT(*)
+                FROM sys.columns
+                WHERE object_id = OBJECT_ID(N'dbo.crawl_page_results')
+                  AND name IN
+                  (
+                      N'seo_score',
+                      N'seo_coverage_percent',
+                      N'seo_scoring_version',
+                      N'seo_score_json'
+                  );
+                """));
+
             var tenantA = Guid.NewGuid();
             var tenantB = Guid.NewGuid();
             var siteA = Guid.NewGuid();
@@ -115,6 +128,9 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.licenses;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
+            Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
+            Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
+            Assert.Equal("1.0.0", await ScalarStringAsync(connection, "SELECT seo_scoring_version FROM dbo.crawl_page_results;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_headings;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_links;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_images;"));
@@ -123,6 +139,9 @@ public sealed class RealMigrationRlsTests
 
             await SetTenantAsync(connection, tenantB);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
+            Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
+            Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
+            Assert.Equal("1.0.0", await ScalarStringAsync(connection, "SELECT seo_scoring_version FROM dbo.crawl_page_results;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_headings;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_links;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_images;"));
@@ -333,6 +352,7 @@ public sealed class RealMigrationRlsTests
                 http_status, content_type, title, meta_description, canonical_url,
                 robots, language, word_count, h1_count, h2_count,
                 internal_link_count, external_link_count, images_missing_alt_count,
+                seo_score, seo_coverage_percent, seo_scoring_version, seo_score_json,
                 analysis_json, crawled_at
             )
             VALUES
@@ -340,6 +360,8 @@ public sealed class RealMigrationRlsTests
                 @id, @tenantId, @siteId, @queueId, @url, @url,
                 200, N'text/html', @title, N'', @url,
                 N'', N'en', 10, 1, 2, 3, 1, 0,
+                87.50, 70, N'1.0.0',
+                N'{"overallScore":87.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[]}',
                 N'{}', SYSUTCDATETIME()
             );
             """;
@@ -421,6 +443,20 @@ public sealed class RealMigrationRlsTests
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<decimal> ScalarDecimalAsync(SqlConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToDecimal(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<string> ScalarStringAsync(SqlConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToString(await command.ExecuteScalarAsync())!;
     }
 
     private static async Task<Guid?> ScalarGuidAsync(SqlConnection connection, string sql)

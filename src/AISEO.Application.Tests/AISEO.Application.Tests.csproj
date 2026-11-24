@@ -17,5 +17,6 @@
   <ItemGroup>
     <ProjectReference Include="../AISEO.Application/AISEO.Application.csproj" />
     <ProjectReference Include="../AISEO.Crawler/AISEO.Crawler.csproj" />
+    <ProjectReference Include="../AISEO.Worker/AISEO.Worker.csproj" />
   </ItemGroup>
 </Project>

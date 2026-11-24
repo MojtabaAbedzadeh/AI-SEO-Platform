@@ -1,0 +1,60 @@
+using System.Net;
+using AISEO.Application.SeoScoring.Services;
+using AISEO.Crawler.Parsing;
+using AISEO.Worker;
+using Xunit;
+
+namespace AISEO.Application.Tests;
+
+public sealed class CrawlSeoScoreMapperTests
+{
+    [Fact]
+    public void MapsCrawlerAnalysisAndProducesExpectedVersionedScore()
+    {
+        var description = new string('d', 100);
+        var html = $"""
+            <!doctype html>
+            <html lang="en">
+              <head>
+                <title>A complete guide to technical SEO checks</title>
+                <meta name="description" content="{description}">
+                <meta name="robots" content="index,follow">
+                <link rel="canonical" href="https://example.com/">
+                <meta property="og:title" content="Example Open Graph title">
+              </head>
+              <body>
+                <h1>Main topic</h1>
+                <h2>Supporting details</h2>
+                <img src="/hero.jpg" alt="Descriptive hero image">
+                <a href="/about">About</a>
+                <a href="https://external.example/resource">External resource</a>
+              </body>
+            </html>
+            """;
+
+        var analysis = new HtmlPageParser().Parse(
+            html,
+            new Uri("https://example.com/"),
+            HttpStatusCode.OK);
+
+        var input = CrawlSeoScoreMapper.FromAnalysis(analysis);
+        var result = SeoScoringService.CreateDefault().Score(input);
+
+        Assert.Equal(200, input.StatusCode);
+        Assert.Equal("A complete guide to technical SEO checks", input.Title);
+        Assert.Equal("Example Open Graph title", input.OpenGraphTitle);
+        Assert.Equal(2, input.Headings!.Count);
+        Assert.Equal(2, input.Links!.Count);
+        Assert.Single(input.Images!);
+        Assert.Equal(100m, result.OverallScore);
+        Assert.Equal(70, result.CoveragePercent);
+        Assert.Equal("1.0.0", result.ScoringVersion);
+    }
+
+    [Fact]
+    public void MapperRejectsNullCrawlerAnalysis()
+    {
+        Assert.Throws<ArgumentNullException>(
+            () => CrawlSeoScoreMapper.FromAnalysis(null!));
+    }
+}

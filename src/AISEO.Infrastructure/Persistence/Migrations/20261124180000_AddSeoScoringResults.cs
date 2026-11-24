@@ -33,12 +33,13 @@ public sealed class AddSeoScoringResults : Migration
     {
         migrationBuilder.Sql("""
             ALTER TABLE dbo.crawl_page_results
-                DROP CONSTRAINT CK_crawl_page_results_seo_score_json,
-                DROP CONSTRAINT CK_crawl_page_results_seo_coverage,
-                DROP CONSTRAINT CK_crawl_page_results_seo_score,
-                DROP CONSTRAINT DF_crawl_page_results_seo_score_json,
-                DROP CONSTRAINT DF_crawl_page_results_seo_scoring_version,
-                DROP CONSTRAINT DF_crawl_page_results_seo_coverage_percent;
+                DROP CONSTRAINT
+                    CK_crawl_page_results_seo_score_json,
+                    CK_crawl_page_results_seo_coverage,
+                    CK_crawl_page_results_seo_score,
+                    DF_crawl_page_results_seo_score_json,
+                    DF_crawl_page_results_seo_scoring_version,
+                    DF_crawl_page_results_seo_coverage_percent;
 
             ALTER TABLE dbo.crawl_page_results
                 DROP COLUMN

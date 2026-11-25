@@ -76,6 +76,17 @@ function severityClass(value: string | number) {
   return "info";
 }
 
+function severityRank(value: string | number): number {
+  const key = String(value).toLowerCase();
+  return ({
+    "0": 0, info: 0,
+    "1": 1, low: 1,
+    "2": 2, medium: 2,
+    "3": 3, high: 3,
+    "4": 4, critical: 4
+  } as Record<string, number>)[key] ?? 0;
+}
+
 function categoryText(value: string | number) {
   return ({
     "0": "فنی", technical: "فنی",
@@ -144,7 +155,15 @@ export default function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const pages = pageResult?.items ?? [];
-  const issues = useMemo(() => issuesFrom(pages), [pages]);
+  const allIssues = useMemo(() => issuesFrom(pages), [pages]);
+  const issues = useMemo(
+    () => allIssues.filter((issue) => severityRank(issue.severity) > 0),
+    [allIssues]
+  );
+  const diagnostics = useMemo(
+    () => allIssues.filter((issue) => severityRank(issue.severity) === 0),
+    [allIssues]
+  );
   const scored = pages.filter((page) => page.seoScore != null);
   const average = scored.length ? scored.reduce((sum, page) => sum + (page.seoScore ?? 0), 0) / scored.length : null;
   const coverage = scored.length ? scored.reduce((sum, page) => sum + page.seoCoveragePercent, 0) / scored.length : null;
@@ -274,7 +293,57 @@ export default function App() {
         </>}
         {tab === "sites" && <><section className="section-heading"><div><span className="kicker">مدیریت دارایی‌ها</span><h2>وب‌سایت‌های متصل</h2><p>سایت‌های فضای کاری خود را مدیریت و برای آن‌ها درخواست خزش ثبت کنید.</p></div><button className="primary" onClick={() => setAddOpen(true)}><Plus size={16} /> افزودن وب‌سایت</button></section>{busySites ? <div className="panel loading">در حال دریافت سایت‌ها...</div> : sites.length ? <div className="site-grid">{sites.map((site) => <article className="site-card" key={site.id}><div className="site-card-top"><span className="site-symbol large"><Globe2 size={20} /></span><i className={"status " + site.status}>{statusText(site.status)}</i></div><h3>{site.name}</h3><a href={site.canonicalUrl} target="_blank" rel="noreferrer" dir="ltr">{site.normalizedDomain} <ExternalLink size={12} /></a><div className="site-meta"><span>CMS</span><b>WordPress</b><span>تاریخ ثبت</span><b>{dateText(site.createdAt)}</b></div><div className="site-buttons"><button className="primary" disabled={busyCrawl === site.id} onClick={() => requestCrawl(site.id)}><Zap size={14} /> شروع خزش</button><button className="secondary" onClick={() => { setSiteId(site.id); setTab("pages"); }}>مشاهده صفحات</button></div></article>)}</div> : <div className="panel"><Empty title="هنوز وب‌سایتی ثبت نکرده‌اید" description="با افزودن آدرس وب‌سایت، اولین تحلیل خود را شروع کنید." action={<button className="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> افزودن سایت</button>} /></div>}</>}
         {tab === "pages" && <><section className="section-heading"><div><span className="kicker">گزارش خزش</span><h2>تحلیل صفحات</h2><p>اطلاعات استخراج‌شده و امتیاز سئوی صفحات را بررسی کنید.</p></div><div className="toolbar"><select value={siteId} onChange={(e) => setSiteId(e.target.value)}><option value="">انتخاب وب‌سایت</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select><button className="secondary" onClick={() => setRefresh((v) => v + 1)}><RefreshCw size={14} /> به‌روزرسانی</button></div></section><section className="panel"><div className="panel-head"><div><h3>فهرست صفحات</h3><p>{(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} صفحه ذخیره‌شده</p></div></div>{!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده نتایج، از فهرست بالا یک سایت را انتخاب کنید." /> : busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت صفحات...</div> : pages.length ? <PageTable pages={pages} open={openPage} /> : <Empty title="نتیجه‌ای برای نمایش وجود ندارد" description="هنوز صفحه‌ای برای این سایت ذخیره نشده است. خزش سایت را از بخش وب‌سایت‌ها شروع کنید." />}</section></>}
-        {tab === "issues" && <><section className="section-heading"><div><span className="kicker">اولویت‌بندی اصلاحات</span><h2>مشکلات شناسایی‌شده</h2><p>موارد گزارش‌شده توسط موتور امتیازدهی نسخه فعلی را مرور کنید.</p></div><span className="count">{issues.length.toLocaleString("fa-IR")} مورد</span></section><section className="panel">{busyPages ? <div className="loading">در حال دریافت مشکلات...</div> : issues.length ? issues.map((issue, index) => <article className="issue" key={String(issue.code) + index}><span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={17} /></span><div><div className="issue-title"><b>{issue.message}</b><i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i></div><p>{issue.recommendation}</p><small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>{issue.evidence && <small>شواهد: {issue.evidence}</small>}</div></article>) : <Empty title="موردی برای نمایش وجود ندارد" description="پس از تحلیل صفحات، هشدارها و پیشنهادهای اصلاحی در این بخش قرار می‌گیرند." />}</section><p className="disclaimer"><CircleHelp size={14} /> این فهرست فقط مشکلات صفحات دریافت‌شده را نشان می‌دهد. موتور فعلی همه ابعاد کیفیت محتوا و لینک‌سازی را ارزیابی نمی‌کند.</p></>}
+        {tab === "issues" && <>
+          <section className="section-heading">
+            <div>
+              <span className="kicker">اولویت‌بندی اصلاحات</span>
+              <h2>مشکلات قابل اقدام</h2>
+              <p>مواردی که بر اساس شدت نیازمند اصلاح یا بررسی هستند. نکات صرفاً اطلاعاتی جداگانه نمایش داده می‌شوند.</p>
+            </div>
+            <span className="count">{issues.length.toLocaleString("fa-IR")} مورد قابل اقدام</span>
+          </section>
+          <section className="panel">
+            {busyPages ? <div className="loading">در حال دریافت مشکلات...</div> : issues.length ? issues.map((issue, index) => <article className="issue" key={String(issue.code) + index}>
+              <span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={17} /></span>
+              <div>
+                <div className="issue-title">
+                  <b>{issue.message}</b>
+                  <i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i>
+                </div>
+                <p>{issue.recommendation}</p>
+                <small>دسته: {categoryText(issue.category)}</small>
+                <small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>
+                {issue.evidence && <small>شواهد: {issue.evidence}</small>}
+              </div>
+            </article>) : <Empty title="مشکل قابل اقدامی برای نمایش وجود ندارد" description="پس از تحلیل صفحات، موارد نیازمند اصلاح در این بخش نمایش داده می‌شوند." />}
+          </section>
+          {!busyPages && diagnostics.length > 0 && <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h3>گزارش‌های اطلاعاتی و محدودیت‌های ارزیابی</h3>
+                <p>این موارد به‌تنهایی خطای قابل اصلاح نیستند و امتیاز سئو را کاهش نمی‌دهند.</p>
+              </div>
+              <span className="count">{diagnostics.length.toLocaleString("fa-IR")} مورد اطلاعاتی</span>
+            </div>
+            {diagnostics.map((issue, index) => <article className="issue" key={String(issue.code) + index}>
+              <span className="issue-icon info"><CircleHelp size={17} /></span>
+              <div>
+                <div className="issue-title">
+                  <b>{issue.message}</b>
+                  <i className="info">اطلاعاتی</i>
+                </div>
+                <p>{issue.recommendation}</p>
+                <small>دسته: {categoryText(issue.category)}</small>
+                <small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>
+                {issue.evidence && <small>شواهد: {issue.evidence}</small>}
+              </div>
+            </article>)}
+          </section>}
+          <p className="disclaimer">
+            <CircleHelp size={14} />
+            تعداد مشکلات قابل اقدام فقط موارد دارای شدت کم تا بحرانی را می‌شمارد. گزارش‌های اطلاعاتی جداگانه نمایش داده می‌شوند و در امتیاز سئو دخالت ندارند.
+          </p>
+        </>}
         {tab === "settings" && <><section className="section-heading"><div><span className="kicker">حساب کاربری</span><h2>تنظیمات فضای کاری</h2><p>اطلاعات حساب و فضای کاری فعال را مشاهده کنید.</p></div></section><div className="settings-grid"><section className="panel"><div className="panel-head"><div><h3>اطلاعات حساب</h3><p>مشخصات کاربر واردشده</p></div><ShieldCheck size={20} /></div><div className="setting"><span>نام نمایشی</span><b>{session.user.displayName}</b></div><div className="setting"><span>ایمیل</span><b dir="ltr">{session.user.email}</b></div><div className="setting"><span>شناسه کاربر</span><code dir="ltr">{session.user.id}</code></div></section><section className="panel"><div className="panel-head"><div><h3>فضای کاری فعال</h3><p>محدوده دسترسی فعلی</p></div><Globe2 size={20} /></div><div className="setting"><span>نام فضای کاری</span><b>{tenant?.name ?? "—"}</b></div><div className="setting"><span>نقش کاربر</span><b>{tenant?.role ?? "—"}</b></div><div className="setting"><span>تعداد فضاهای کاری</span><b>{session.tenants.length.toLocaleString("fa-IR")}</b></div></section></div><section className="panel logout-panel"><div><b>خروج از حساب</b><p>برای پایان‌دادن به نشست فعلی از حساب کاربری خارج شوید.</p></div><button className="danger" onClick={logout}><LogOut size={15} /> خروج از حساب</button></section><p className="disclaimer"><ShieldCheck size={14} /> توکن در این نسخه در localStorage نگهداری می‌شود. پیش از عرضه عمومی باید سیاست نشست و Refresh Token تکمیل شود.</p></>}
       </div>
       <footer className="footer"><span>AI SEO Platform</span><span>نسخه اولیه · داده‌ها بر اساس آخرین نتایج ذخیره‌شده هستند</span></footer>
@@ -345,7 +414,7 @@ function DetailModal({ data, close }: { data: PageDetail; close: () => void }) {
       </>}
 
       {pageIssues.length > 0 && <>
-        <h4>مشکلات شناسایی‌شده ({pageIssues.length.toLocaleString("fa-IR")})</h4>
+        <h4>مشکلات و نکات اطلاعاتی ({pageIssues.length.toLocaleString("fa-IR")})</h4>
         <div className="detail-collection">
           {pageIssues.map((issue, index) => <article className="issue" key={issue.code + index}>
             <span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={16} /></span>

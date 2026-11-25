@@ -17,6 +17,8 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
+        await ActivateSitesWithCompletedCrawlsAsync(ct);
+
         var sites = await db.Sites.AsNoTracking()
             .Where(x => x.Status != "archived")
             .OrderByDescending(x => x.CreatedAt)
@@ -29,6 +31,8 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
     {
+        await ActivateSitesWithCompletedCrawlsAsync(ct);
+
         var site = await db.Sites.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id && x.Status != "archived", ct);
 
@@ -204,6 +208,19 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         await db.SaveChangesAsync(ct);
 
         return NoContent();
+    }
+
+    private async Task ActivateSitesWithCompletedCrawlsAsync(CancellationToken ct)
+    {
+        // Backfill sites created before the worker began synchronizing site status.
+        // A completed queue item is only marked after its page result is persisted.
+        await db.Sites
+            .Where(site => site.Status == "pending" &&
+                db.CrawlQueueEntries.Any(entry =>
+                    entry.SiteId == site.Id && entry.Status == "completed"))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(site => site.Status, "active"),
+                ct);
     }
 
     private static string NormalizeCrawlUrl(Uri uri)

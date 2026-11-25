@@ -151,30 +151,49 @@ public sealed class DurableCrawlWorker(
                     await EnqueueDiscoveredLinksAsync(
                         db, connection, tenantId, item, analysis, cancellationToken);
 
-                    var updated = await ExecuteAsync(connection, """
-                        UPDATE dbo.crawl_queue
-                        SET status = N'completed',
-                            lease_token = NULL,
-                            lease_expires_at = NULL,
-                            last_error_code = NULL,
-                            last_error_message = NULL,
-                            completed_at = SYSUTCDATETIME()
-                        WHERE id = @id
-                          AND tenant_id = @tenantId
-                          AND status = N'leased'
-                          AND lease_token = @leaseToken;
-                        """,
-                        cancellationToken,
-                        ("@id", item.Id, DbType.Guid),
-                        ("@tenantId", tenantId, DbType.Guid),
-                        ("@leaseToken", item.LeaseToken, DbType.String));
-
-                    if (updated != 1)
+                    await using (var completionTransaction = await connection.BeginTransactionAsync(cancellationToken))
                     {
-                        logger.LogWarning(
-                            "Lease was lost before completing crawl item {QueueId}; completion was not applied.",
-                            item.Id);
-                        return true;
+                        var updated = await ExecuteInTransactionAsync(connection, completionTransaction, """
+                            UPDATE dbo.crawl_queue
+                            SET status = N'completed',
+                                lease_token = NULL,
+                                lease_expires_at = NULL,
+                                last_error_code = NULL,
+                                last_error_message = NULL,
+                                completed_at = SYSUTCDATETIME()
+                            WHERE id = @id
+                              AND tenant_id = @tenantId
+                              AND status = N'leased'
+                              AND lease_token = @leaseToken;
+                            """,
+                            cancellationToken,
+                            ("@id", item.Id, DbType.Guid),
+                            ("@tenantId", tenantId, DbType.Guid),
+                            ("@leaseToken", item.LeaseToken, DbType.String));
+
+                        if (updated != 1)
+                        {
+                            await completionTransaction.RollbackAsync(cancellationToken);
+                            logger.LogWarning(
+                                "Lease was lost before completing crawl item {QueueId}; completion was not applied.",
+                                item.Id);
+                            return true;
+                        }
+
+                        // A site becomes active after its first successfully persisted page.
+                        // Do not reactivate a site that was archived or paused during the crawl.
+                        await ExecuteInTransactionAsync(connection, completionTransaction, """
+                            UPDATE dbo.sites
+                            SET status = N'active'
+                            WHERE id = @siteId
+                              AND tenant_id = @tenantId
+                              AND status = N'pending';
+                            """,
+                            cancellationToken,
+                            ("@siteId", item.SiteId, DbType.Guid),
+                            ("@tenantId", tenantId, DbType.Guid));
+
+                        await completionTransaction.CommitAsync(cancellationToken);
                     }
 
                     logger.LogInformation(

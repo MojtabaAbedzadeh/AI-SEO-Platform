@@ -177,8 +177,6 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                     b.HasIndex("Status", "LeaseExpiresAt")
                         .HasDatabaseName("IX_crawl_queue_expired_lease");
 
-                    b.HasIndex("TenantId", "SiteId");
-
                     b.HasIndex("TenantId", "Status", "AvailableAt")
                         .HasDatabaseName("IX_crawl_queue_claim");
 

@@ -174,3 +174,21 @@ Redis نیز در Compose موجود است.
 - `Jwt:AccessTokenMinutes`: اختیاری؛ پیش‌فرض ۳۰ دقیقه.
 
 این مقادیر را فقط در User Secrets یا Environment Variables نگهداری کنید و در Git commit نکنید.
+
+
+## تاریخچه اجرای Crawl
+
+هر درخواست جدید برای خزش یک رکورد مستقل در `dbo.crawl_runs` ایجاد می‌کند. آیتم‌های صف با `crawl_run_id` به همان اجرا متصل می‌شوند؛ بنابراین اجرای بعدی نتایج اجرای قبلی را بازنویسی نمی‌کند. Migration تاریخچه، صف‌های موجود را برای هر سایت به یک اجرای مبنا نسبت می‌دهد تا داده‌های قبلی قابل مشاهده بمانند.
+
+API تاریخچه:
+- `GET /api/v1/sites/{siteId}/crawls?page=1&pageSize=20`: فهرست اجراها همراه با وضعیت، تعداد صفحات، تعداد موفق/ناموفق و میانگین امتیاز.
+- `GET /api/v1/sites/{siteId}/pages?crawlRunId={crawlRunId}`: صفحات یک اجرای مشخص. اگر `crawlRunId` ارسال نشود، آخرین اجرا انتخاب می‌شود.
+
+وضعیت‌های اجرا:
+- `queued`: در صف انتظار
+- `running`: در حال پردازش
+- `completed`: تکمیل بدون خطای نهایی
+- `completed_with_errors`: تکمیل با برخی صفحات ناموفق
+- `failed`: تمام صفحات اجرا ناموفق بوده‌اند
+
+جدول `crawl_runs` نیز مانند سایر داده‌های متعلق به Tenant با SQL Server Row-Level Security محافظت می‌شود. در migration جدید پنج predicate به سیاست جداسازی اضافه شده و تست Integration پوشش ۵۰ predicate روی ۱۰ جدول tenant-owned را بررسی می‌کند.

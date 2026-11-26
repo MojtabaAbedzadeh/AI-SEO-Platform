@@ -150,7 +150,10 @@ public sealed class AppDbContext(
         // Crawl run history
         builder.Entity<CrawlRun>(e =>
         {
-            e.ToTable("crawl_runs");
+            e.ToTable("crawl_runs", table =>
+                table.HasCheckConstraint(
+                    "CK_crawl_runs_status",
+                    "[status] IN (N'queued', N'running', N'completed', N'completed_with_errors', N'failed')"));
             e.HasKey(x => x.Id);
 
             e.Property(x => x.Id).HasColumnName("id");

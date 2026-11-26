@@ -367,12 +367,24 @@ public sealed class RealMigrationRlsTests
                 updateRepeatedScore.CommandText = """
                     UPDATE dbo.crawl_page_results
                     SET seo_score = 92.50,
-                        seo_score_json = N'{"overallScore":92.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[]}'
+                        seo_score_json = N'{"overallScore":92.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[{"code":"META_DESCRIPTION_MISSING","category":1,"severity":2,"message":"Missing meta description","recommendation":"Add a meta description.","evidence":"No meta description tag"},{"code":"H1_MISSING","category":3,"severity":2,"message":"Missing H1","recommendation":"Add one H1.","evidence":"No H1"}]}'
                     WHERE id = @pageResultId AND tenant_id = @tenantA;
                     """;
                 updateRepeatedScore.Parameters.AddWithValue("@pageResultId", repeatedPageResultId);
                 updateRepeatedScore.Parameters.AddWithValue("@tenantA", tenantA);
                 Assert.Equal(1, await updateRepeatedScore.ExecuteNonQueryAsync());
+            }
+
+            await using (var updateBaselineIssues = connection.CreateCommand())
+            {
+                updateBaselineIssues.CommandText = """
+                    UPDATE dbo.crawl_page_results
+                    SET seo_score_json = N'{"overallScore":87.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[{"code":"TITLE_MISSING","category":1,"severity":3,"message":"Missing title","recommendation":"Add a descriptive title.","evidence":null},{"code":"META_DESCRIPTION_MISSING","category":1,"severity":2,"message":"Missing meta description","recommendation":"Add a meta description.","evidence":"No meta description tag"}]}'
+                    WHERE id = @pageResultId AND tenant_id = @tenantA;
+                    """;
+                updateBaselineIssues.Parameters.AddWithValue("@pageResultId", pageResultA);
+                updateBaselineIssues.Parameters.AddWithValue("@tenantA", tenantA);
+                Assert.Equal(1, await updateBaselineIssues.ExecuteNonQueryAsync());
             }
 
             var comparisonTenantContext = new TenantContext();
@@ -398,6 +410,32 @@ public sealed class RealMigrationRlsTests
                 Assert.Single(comparedItems.EnumerateArray());
                 Assert.Equal("improved", comparedItems[0].GetProperty("changeType").GetString());
                 Assert.Equal(5m, comparedItems[0].GetProperty("scoreDelta").GetDecimal());
+
+                var issueChanges = payload.GetProperty("data").GetProperty("issueChanges")
+                    .EnumerateArray().ToArray();
+                Assert.Equal(3, issueChanges.Length);
+
+                var resolvedIssue = issueChanges.Single(issue =>
+                    issue.GetProperty("code").GetString() == "TITLE_MISSING");
+                Assert.Equal("resolved", resolvedIssue.GetProperty("changeType").GetString());
+                Assert.Equal(1, resolvedIssue.GetProperty("fromAffectedPages").GetInt64());
+                Assert.Equal(0, resolvedIssue.GetProperty("toAffectedPages").GetInt64());
+                Assert.Equal(1, resolvedIssue.GetProperty("resolvedPageOccurrences").GetInt64());
+
+                var newIssue = issueChanges.Single(issue =>
+                    issue.GetProperty("code").GetString() == "H1_MISSING");
+                Assert.Equal("new", newIssue.GetProperty("changeType").GetString());
+                Assert.Equal(0, newIssue.GetProperty("fromAffectedPages").GetInt64());
+                Assert.Equal(1, newIssue.GetProperty("toAffectedPages").GetInt64());
+                Assert.Equal(1, newIssue.GetProperty("addedPageOccurrences").GetInt64());
+
+                var unchangedIssue = issueChanges.Single(issue =>
+                    issue.GetProperty("code").GetString() == "META_DESCRIPTION_MISSING");
+                Assert.Equal("unchanged", unchangedIssue.GetProperty("changeType").GetString());
+                Assert.Equal(1, unchangedIssue.GetProperty("fromAffectedPages").GetInt64());
+                Assert.Equal(1, unchangedIssue.GetProperty("toAffectedPages").GetInt64());
+                Assert.Equal(0, unchangedIssue.GetProperty("addedPageOccurrences").GetInt64());
+                Assert.Equal(0, unchangedIssue.GetProperty("resolvedPageOccurrences").GetInt64());
 
                 var crossTenantAction = await controller.Compare(
                     siteA, runA.Value, runB!.Value, 1, 50, CancellationToken.None);

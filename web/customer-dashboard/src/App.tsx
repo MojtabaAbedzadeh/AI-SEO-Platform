@@ -86,6 +86,15 @@ function comparisonChangeText(value: string) {
     unchanged: "بدون تغییر"
   } as Record<string, string>)[value] ?? "نامشخص";
 }
+function issueChangeText(value: string) {
+  return ({
+    new: "مشکل جدید",
+    resolved: "رفع‌شده",
+    increased: "گسترش در صفحات بیشتر",
+    decreased: "کاهش در صفحات درگیر",
+    unchanged: "بدون تغییر"
+  } as Record<string, string>)[value] ?? "نامشخص";
+}
 function scoreDeltaText(value: number | null) {
   if (value == null) return "—";
   const sign = value > 0 ? "+" : "";
@@ -563,6 +572,37 @@ export default function App() {
                 ].map((item) => <div className="comparison-stat" key={item.label}>
                   <span>{item.label}</span><b className={item.kind}>{item.value.toLocaleString("fa-IR")}</b>
                 </div>)}
+              </section>
+
+              <section className="panel">
+                <div className="panel-head">
+                  <div>
+                    <h3>تغییر مشکلات سئو</h3>
+                    <p>مقایسه مشکلات در صفحاتی که در هر دو اجرا بررسی شده‌اند</p>
+                  </div>
+                  <span className="count">{comparisonResult.issueChanges.length.toLocaleString("fa-IR")} نوع مشکل</span>
+                </div>
+                {comparisonResult.issueChanges.length ? <div className="table-scroll">
+                  <table className="comparison-table issue-comparison-table">
+                    <thead><tr><th>مشکل</th><th>شدت</th><th>صفحات مبنا</th><th>صفحات جدید</th><th>رخدادهای جدید / رفع‌شده</th><th>وضعیت</th></tr></thead>
+                    <tbody>{comparisonResult.issueChanges.map((issue) => <tr key={issue.code}>
+                      <td><div className="comparison-page">
+                        <b>{issue.message}</b>
+                        <small>{issue.code} · {categoryText(issue.category)}</small>
+                        <small>{issue.recommendation}</small>
+                        {issue.evidence && <small>شواهد: {issue.evidence}</small>}
+                      </div></td>
+                      <td><span className={"issue-severity " + severityClass(issue.severity)}>{severityText(issue.severity)}</span></td>
+                      <td>{issue.fromAffectedPages.toLocaleString("fa-IR")}</td>
+                      <td>{issue.toAffectedPages.toLocaleString("fa-IR")}</td>
+                      <td><div className="issue-occurrence-delta">
+                        <span className="positive">+{issue.addedPageOccurrences.toLocaleString("fa-IR")}</span>
+                        <span className="negative">−{issue.resolvedPageOccurrences.toLocaleString("fa-IR")}</span>
+                      </div></td>
+                      <td><span className={"comparison-change " + issue.changeType}>{issueChangeText(issue.changeType)}</span></td>
+                    </tr>)}</tbody>
+                  </table>
+                </div> : <Empty title="مشکلی در نتایج این دو اجرا ثبت نشده است" description="مشکلات سئوی هر صفحه در زمان خزش ذخیره می‌شوند و در این بخش با یکدیگر مقایسه خواهند شد." />}
               </section>
 
               <section className="panel">

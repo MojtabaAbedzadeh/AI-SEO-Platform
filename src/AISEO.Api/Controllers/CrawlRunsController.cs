@@ -39,6 +39,20 @@ public sealed class CrawlRunsController(
         decimal? ScoreDelta,
         string ChangeType);
 
+    public sealed record CrawlRunIssueComparison(
+        string Code,
+        int Category,
+        int Severity,
+        string Message,
+        string Recommendation,
+        string? Evidence,
+        long FromAffectedPages,
+        long ToAffectedPages,
+        long AddedPageOccurrences,
+        long ResolvedPageOccurrences,
+        long AffectedPagesDelta,
+        string ChangeType);
+
     [HttpGet]
     public async Task<IActionResult> List(
         Guid siteId,
@@ -356,6 +370,179 @@ public sealed class CrawlRunsController(
             }
         }
 
+
+        var issueChanges = new List<CrawlRunIssueComparison>();
+
+        await using (var issueCommand = connection.CreateCommand())
+        {
+            issueCommand.CommandText = """
+                WITH matched_pages AS
+                (
+                    SELECT DISTINCT from_queue.normalized_url
+                    FROM dbo.crawl_queue AS from_queue
+                    INNER JOIN dbo.crawl_page_results AS from_result
+                        ON from_result.tenant_id = from_queue.tenant_id
+                       AND from_result.site_id = from_queue.site_id
+                       AND from_result.crawl_queue_id = from_queue.id
+                    INNER JOIN dbo.crawl_queue AS to_queue
+                        ON to_queue.tenant_id = from_queue.tenant_id
+                       AND to_queue.site_id = from_queue.site_id
+                       AND to_queue.normalized_url = from_queue.normalized_url
+                    INNER JOIN dbo.crawl_page_results AS to_result
+                        ON to_result.tenant_id = to_queue.tenant_id
+                       AND to_result.site_id = to_queue.site_id
+                       AND to_result.crawl_queue_id = to_queue.id
+                    WHERE from_queue.tenant_id = @tenantId
+                      AND from_queue.site_id = @siteId
+                      AND from_queue.crawl_run_id = @fromRunId
+                      AND to_queue.crawl_run_id = @toRunId
+                ),
+                from_page_issues AS
+                (
+                    SELECT DISTINCT
+                        queue.normalized_url,
+                        issue.code,
+                        issue.category,
+                        issue.severity,
+                        issue.message,
+                        issue.recommendation,
+                        issue.evidence
+                    FROM dbo.crawl_queue AS queue
+                    INNER JOIN dbo.crawl_page_results AS result
+                        ON result.tenant_id = queue.tenant_id
+                       AND result.site_id = queue.site_id
+                       AND result.crawl_queue_id = queue.id
+                    INNER JOIN matched_pages AS matched
+                        ON matched.normalized_url = queue.normalized_url
+                    CROSS APPLY OPENJSON(result.seo_score_json, '$.issues')
+                    WITH
+                    (
+                        code nvarchar(120) '$.code',
+                        category int '$.category',
+                        severity int '$.severity',
+                        message nvarchar(1000) '$.message',
+                        recommendation nvarchar(2000) '$.recommendation',
+                        evidence nvarchar(2000) '$.evidence'
+                    ) AS issue
+                    WHERE queue.tenant_id = @tenantId
+                      AND queue.site_id = @siteId
+                      AND queue.crawl_run_id = @fromRunId
+                      AND NULLIF(issue.code, N'') IS NOT NULL
+                ),
+                to_page_issues AS
+                (
+                    SELECT DISTINCT
+                        queue.normalized_url,
+                        issue.code,
+                        issue.category,
+                        issue.severity,
+                        issue.message,
+                        issue.recommendation,
+                        issue.evidence
+                    FROM dbo.crawl_queue AS queue
+                    INNER JOIN dbo.crawl_page_results AS result
+                        ON result.tenant_id = queue.tenant_id
+                       AND result.site_id = queue.site_id
+                       AND result.crawl_queue_id = queue.id
+                    INNER JOIN matched_pages AS matched
+                        ON matched.normalized_url = queue.normalized_url
+                    CROSS APPLY OPENJSON(result.seo_score_json, '$.issues')
+                    WITH
+                    (
+                        code nvarchar(120) '$.code',
+                        category int '$.category',
+                        severity int '$.severity',
+                        message nvarchar(1000) '$.message',
+                        recommendation nvarchar(2000) '$.recommendation',
+                        evidence nvarchar(2000) '$.evidence'
+                    ) AS issue
+                    WHERE queue.tenant_id = @tenantId
+                      AND queue.site_id = @siteId
+                      AND queue.crawl_run_id = @toRunId
+                      AND NULLIF(issue.code, N'') IS NOT NULL
+                ),
+                paired_issue_occurrences AS
+                (
+                    SELECT
+                        COALESCE(baseline.code, after_page.code) AS code,
+                        COALESCE(after_page.category, baseline.category) AS category,
+                        COALESCE(after_page.severity, baseline.severity) AS severity,
+                        COALESCE(after_page.message, baseline.message) AS message,
+                        COALESCE(after_page.recommendation, baseline.recommendation) AS recommendation,
+                        COALESCE(after_page.evidence, baseline.evidence) AS evidence,
+                        CASE WHEN baseline.code IS NULL THEN CONVERT(bigint, 0) ELSE CONVERT(bigint, 1) END AS from_present,
+                        CASE WHEN after_page.code IS NULL THEN CONVERT(bigint, 0) ELSE CONVERT(bigint, 1) END AS to_present
+                    FROM from_page_issues AS baseline
+                    FULL OUTER JOIN to_page_issues AS after_page
+                        ON after_page.normalized_url = baseline.normalized_url
+                       AND after_page.code = baseline.code
+                ),
+                issue_changes AS
+                (
+                    SELECT
+                        code,
+                        MAX(category) AS category,
+                        MAX(severity) AS severity,
+                        MAX(message) AS message,
+                        MAX(recommendation) AS recommendation,
+                        MAX(evidence) AS evidence,
+                        SUM(from_present) AS from_affected_pages,
+                        SUM(to_present) AS to_affected_pages,
+                        SUM(CASE WHEN from_present = 0 AND to_present = 1 THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS added_page_occurrences,
+                        SUM(CASE WHEN from_present = 1 AND to_present = 0 THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END) AS resolved_page_occurrences
+                    FROM paired_issue_occurrences
+                    GROUP BY code
+                )
+                SELECT
+                    code,
+                    category,
+                    severity,
+                    message,
+                    recommendation,
+                    evidence,
+                    from_affected_pages,
+                    to_affected_pages,
+                    added_page_occurrences,
+                    resolved_page_occurrences,
+                    to_affected_pages - from_affected_pages AS affected_pages_delta,
+                    CASE
+                        WHEN from_affected_pages = 0 THEN N'new'
+                        WHEN to_affected_pages = 0 THEN N'resolved'
+                        WHEN to_affected_pages > from_affected_pages THEN N'increased'
+                        WHEN to_affected_pages < from_affected_pages THEN N'decreased'
+                        ELSE N'unchanged'
+                    END AS change_type
+                FROM issue_changes
+                ORDER BY
+                    added_page_occurrences + resolved_page_occurrences DESC,
+                    severity DESC,
+                    code;
+                """;
+
+            AddParameter(issueCommand, "@tenantId", tenantId, DbType.Guid);
+            AddParameter(issueCommand, "@siteId", siteId, DbType.Guid);
+            AddParameter(issueCommand, "@fromRunId", fromRunId, DbType.Guid);
+            AddParameter(issueCommand, "@toRunId", toRunId, DbType.Guid);
+
+            await using var reader = await issueCommand.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                issueChanges.Add(new CrawlRunIssueComparison(
+                    reader.GetString(0),
+                    reader.GetInt32(1),
+                    reader.GetInt32(2),
+                    reader.GetString(3),
+                    reader.GetString(4),
+                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.GetInt64(6),
+                    reader.GetInt64(7),
+                    reader.GetInt64(8),
+                    reader.GetInt64(9),
+                    reader.GetInt64(10),
+                    reader.GetString(11)));
+            }
+        }
+
         return Ok(new
         {
             data = new
@@ -384,7 +571,8 @@ public sealed class CrawlRunsController(
                 pageSize,
                 totalCount,
                 totalPages = totalCount == 0 ? 0L : (long)Math.Ceiling(totalCount / (double)pageSize),
-                items
+                items,
+                issueChanges
             }
         });
     }

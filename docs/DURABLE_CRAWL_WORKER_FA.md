@@ -49,7 +49,7 @@ The API exposes run summaries at `GET /api/v1/sites/{siteId}/crawls`. Page resul
 
 ## Current boundaries
 
-The worker processes one item per active tenant per poll cycle. Robots.txt, sitemap discovery, per-host throttling, lease renewal, configurable parallel worker limits and page-by-page comparison between historical runs remain follow-up work. The current dashboard shows run-level averages but does not yet calculate SEO score deltas or content changes across runs.
+The worker processes one item per active tenant per poll cycle. Robots.txt, sitemap discovery, per-host throttling, lease renewal and configurable parallel worker limits remain follow-up work. The customer dashboard can compare two historical runs by page-level SEO score and by issue-code changes on pages successfully analyzed in both runs. It does not yet produce arbitrary HTML/content diffs or compare issues on pages that were not analyzed in both runs.
 
 Run:
 

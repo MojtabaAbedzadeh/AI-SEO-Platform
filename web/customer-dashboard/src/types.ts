@@ -142,6 +142,20 @@ export interface CrawlRunComparisonSummary {
   fromAverageCoveragePercent: number | null;
   toAverageCoveragePercent: number | null;
 }
+export interface CrawlRunIssueComparison {
+  code: string;
+  category: number;
+  severity: number;
+  message: string;
+  recommendation: string;
+  evidence: string | null;
+  fromAffectedPages: number;
+  toAffectedPages: number;
+  addedPageOccurrences: number;
+  resolvedPageOccurrences: number;
+  affectedPagesDelta: number;
+  changeType: "new" | "resolved" | "increased" | "decreased" | "unchanged" | string;
+}
 export interface CrawlRunComparison {
   siteId: string;
   fromRunId: string;
@@ -152,6 +166,7 @@ export interface CrawlRunComparison {
   totalCount: number;
   totalPages: number;
   items: CrawlRunComparisonPage[];
+  issueChanges: CrawlRunIssueComparison[];
 }
 export interface PageList {
   siteId: string;

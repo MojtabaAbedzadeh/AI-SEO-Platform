@@ -19,6 +19,7 @@ on:
       - feature/seo-scoring-persistence
       - feature/customer-dashboard-foundation
       - feature/crawl-history
+      - feature/crawl-run-comparison
   push:
     branches:
       - main
@@ -32,6 +33,7 @@ on:
       - feature/seo-scoring-persistence
       - feature/customer-dashboard-foundation
       - feature/crawl-history
+      - feature/crawl-run-comparison
 
 permissions:
   contents: read

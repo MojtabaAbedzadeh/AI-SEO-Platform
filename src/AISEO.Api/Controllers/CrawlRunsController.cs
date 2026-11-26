@@ -28,6 +28,17 @@ public sealed class CrawlRunsController(
         long FailedPages,
         decimal? AverageSeoScore);
 
+    public sealed record CrawlRunComparisonPage(
+        string NormalizedUrl,
+        string? FromUrl,
+        string? ToUrl,
+        string? FromTitle,
+        string? ToTitle,
+        decimal? FromSeoScore,
+        decimal? ToSeoScore,
+        decimal? ScoreDelta,
+        string ChangeType);
+
     [HttpGet]
     public async Task<IActionResult> List(
         Guid siteId,
@@ -127,6 +138,248 @@ public sealed class CrawlRunsController(
             data = new
             {
                 siteId,
+                page,
+                pageSize,
+                totalCount,
+                totalPages = totalCount == 0 ? 0L : (long)Math.Ceiling(totalCount / (double)pageSize),
+                items
+            }
+        });
+    }
+
+    [HttpGet("compare")]
+    public async Task<IActionResult> Compare(
+        Guid siteId,
+        [FromQuery] Guid fromRunId,
+        [FromQuery] Guid toRunId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        if (fromRunId == Guid.Empty || toRunId == Guid.Empty || fromRunId == toRunId)
+            return BadRequest(new { error = new { code = "CRAWL_RUN_COMPARISON_INVALID", message = "Choose two different crawl runs to compare." } });
+
+        if (page < 1)
+            return BadRequest(new { error = new { code = "PAGE_INVALID", message = "Page must be greater than zero." } });
+
+        if (pageSize is < 1 or > 50)
+            return BadRequest(new { error = new { code = "PAGE_SIZE_INVALID", message = "Page size must be between 1 and 50." } });
+
+        var tenantId = tenantContext.TenantId
+            ?? throw new InvalidOperationException("Tenant context is missing.");
+
+        var siteExists = await db.Sites.AsNoTracking()
+            .AnyAsync(site => site.Id == siteId && site.Status != "archived", cancellationToken);
+
+        if (!siteExists)
+            return NotFound(new { error = new { code = "SITE_NOT_FOUND", message = "The requested site was not found." } });
+
+        var matchingRunCount = await db.CrawlRuns.AsNoTracking()
+            .CountAsync(run =>
+                run.SiteId == siteId &&
+                (run.Id == fromRunId || run.Id == toRunId),
+                cancellationToken);
+
+        if (matchingRunCount != 2)
+            return NotFound(new { error = new { code = "CRAWL_RUN_NOT_FOUND", message = "One or both crawl runs were not found for this site." } });
+
+        var connection = db.Database.GetDbConnection();
+        if (connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("Tenant-scoped SQL connection is not open.");
+
+        const string pairedPagesCte = """
+            WITH from_pages AS
+            (
+                SELECT
+                    queue.normalized_url,
+                    result.requested_url,
+                    result.title,
+                    result.seo_score,
+                    result.seo_coverage_percent
+                FROM dbo.crawl_queue AS queue
+                INNER JOIN dbo.crawl_page_results AS result
+                    ON result.tenant_id = queue.tenant_id
+                   AND result.site_id = queue.site_id
+                   AND result.crawl_queue_id = queue.id
+                WHERE queue.tenant_id = @tenantId
+                  AND queue.site_id = @siteId
+                  AND queue.crawl_run_id = @fromRunId
+            ),
+            to_pages AS
+            (
+                SELECT
+                    queue.normalized_url,
+                    result.requested_url,
+                    result.title,
+                    result.seo_score,
+                    result.seo_coverage_percent
+                FROM dbo.crawl_queue AS queue
+                INNER JOIN dbo.crawl_page_results AS result
+                    ON result.tenant_id = queue.tenant_id
+                   AND result.site_id = queue.site_id
+                   AND result.crawl_queue_id = queue.id
+                WHERE queue.tenant_id = @tenantId
+                  AND queue.site_id = @siteId
+                  AND queue.crawl_run_id = @toRunId
+            ),
+            paired AS
+            (
+                SELECT
+                    COALESCE(previous.normalized_url, current.normalized_url) AS normalized_url,
+                    previous.requested_url AS from_url,
+                    current.requested_url AS to_url,
+                    previous.title AS from_title,
+                    current.title AS to_title,
+                    previous.seo_score AS from_score,
+                    current.seo_score AS to_score,
+                    previous.seo_coverage_percent AS from_coverage,
+                    current.seo_coverage_percent AS to_coverage
+                FROM from_pages AS previous
+                FULL OUTER JOIN to_pages AS current
+                    ON current.normalized_url = previous.normalized_url
+            )
+            """;
+
+        long totalCount;
+        long matchedPages;
+        long improvedPages;
+        long declinedPages;
+        long unchangedPages;
+        long newPages;
+        long removedPages;
+        long unscoredPages;
+        decimal? fromAverageSeoScore;
+        decimal? toAverageSeoScore;
+        decimal? fromAverageCoveragePercent;
+        decimal? toAverageCoveragePercent;
+
+        await using (var summaryCommand = connection.CreateCommand())
+        {
+            summaryCommand.CommandText = pairedPagesCte + """
+                SELECT
+                    COUNT_BIG(*) AS total_count,
+                    COALESCE(SUM(CASE WHEN from_url IS NOT NULL AND to_url IS NOT NULL THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS matched_pages,
+                    COALESCE(SUM(CASE WHEN from_score IS NOT NULL AND to_score IS NOT NULL AND to_score > from_score THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS improved_pages,
+                    COALESCE(SUM(CASE WHEN from_score IS NOT NULL AND to_score IS NOT NULL AND to_score < from_score THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS declined_pages,
+                    COALESCE(SUM(CASE WHEN from_score IS NOT NULL AND to_score IS NOT NULL AND to_score = from_score THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS unchanged_pages,
+                    COALESCE(SUM(CASE WHEN from_url IS NULL AND to_url IS NOT NULL THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS new_pages,
+                    COALESCE(SUM(CASE WHEN from_url IS NOT NULL AND to_url IS NULL THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS removed_pages,
+                    COALESCE(SUM(CASE WHEN from_url IS NOT NULL AND to_url IS NOT NULL AND (from_score IS NULL OR to_score IS NULL) THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS unscored_pages,
+                    AVG(from_score) AS from_average_seo_score,
+                    AVG(to_score) AS to_average_seo_score,
+                    AVG(CONVERT(decimal(9, 2), from_coverage)) AS from_average_coverage_percent,
+                    AVG(CONVERT(decimal(9, 2), to_coverage)) AS to_average_coverage_percent
+                FROM paired;
+                """;
+
+            AddParameter(summaryCommand, "@tenantId", tenantId, DbType.Guid);
+            AddParameter(summaryCommand, "@siteId", siteId, DbType.Guid);
+            AddParameter(summaryCommand, "@fromRunId", fromRunId, DbType.Guid);
+            AddParameter(summaryCommand, "@toRunId", toRunId, DbType.Guid);
+
+            await using var reader = await summaryCommand.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                throw new InvalidOperationException("The crawl-run comparison summary could not be read.");
+
+            totalCount = reader.GetInt64(0);
+            matchedPages = reader.GetInt64(1);
+            improvedPages = reader.GetInt64(2);
+            declinedPages = reader.GetInt64(3);
+            unchangedPages = reader.GetInt64(4);
+            newPages = reader.GetInt64(5);
+            removedPages = reader.GetInt64(6);
+            unscoredPages = reader.GetInt64(7);
+            fromAverageSeoScore = reader.IsDBNull(8) ? null : reader.GetDecimal(8);
+            toAverageSeoScore = reader.IsDBNull(9) ? null : reader.GetDecimal(9);
+            fromAverageCoveragePercent = reader.IsDBNull(10) ? null : reader.GetDecimal(10);
+            toAverageCoveragePercent = reader.IsDBNull(11) ? null : reader.GetDecimal(11);
+        }
+
+        var offset = ((long)page - 1L) * pageSize;
+        var items = new List<CrawlRunComparisonPage>();
+
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = pairedPagesCte + """
+                SELECT
+                    normalized_url,
+                    from_url,
+                    to_url,
+                    from_title,
+                    to_title,
+                    from_score,
+                    to_score,
+                    CASE
+                        WHEN from_score IS NOT NULL AND to_score IS NOT NULL
+                            THEN to_score - from_score
+                        ELSE NULL
+                    END AS score_delta,
+                    CASE
+                        WHEN from_url IS NULL THEN N'new'
+                        WHEN to_url IS NULL THEN N'removed'
+                        WHEN from_score IS NULL OR to_score IS NULL THEN N'unscored'
+                        WHEN to_score > from_score THEN N'improved'
+                        WHEN to_score < from_score THEN N'declined'
+                        ELSE N'unchanged'
+                    END AS change_type
+                FROM paired
+                ORDER BY
+                    CASE
+                        WHEN from_score IS NOT NULL AND to_score IS NOT NULL
+                            THEN ABS(to_score - from_score)
+                        ELSE CONVERT(decimal(9, 2), -1)
+                    END DESC,
+                    normalized_url
+                OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
+                """;
+
+            AddParameter(command, "@tenantId", tenantId, DbType.Guid);
+            AddParameter(command, "@siteId", siteId, DbType.Guid);
+            AddParameter(command, "@fromRunId", fromRunId, DbType.Guid);
+            AddParameter(command, "@toRunId", toRunId, DbType.Guid);
+            AddParameter(command, "@offset", offset, DbType.Int64);
+            AddParameter(command, "@pageSize", pageSize, DbType.Int32);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                items.Add(new CrawlRunComparisonPage(
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.IsDBNull(5) ? null : reader.GetDecimal(5),
+                    reader.IsDBNull(6) ? null : reader.GetDecimal(6),
+                    reader.IsDBNull(7) ? null : reader.GetDecimal(7),
+                    reader.GetString(8)));
+            }
+        }
+
+        return Ok(new
+        {
+            data = new
+            {
+                siteId,
+                fromRunId,
+                toRunId,
+                summary = new
+                {
+                    matchedPages,
+                    improvedPages,
+                    declinedPages,
+                    unchangedPages,
+                    newPages,
+                    removedPages,
+                    unscoredPages,
+                    fromAverageSeoScore,
+                    toAverageSeoScore,
+                    averageSeoScoreDelta = fromAverageSeoScore.HasValue && toAverageSeoScore.HasValue
+                        ? toAverageSeoScore.Value - fromAverageSeoScore.Value
+                        : (decimal?)null,
+                    fromAverageCoveragePercent,
+                    toAverageCoveragePercent
+                },
                 page,
                 pageSize,
                 totalCount,

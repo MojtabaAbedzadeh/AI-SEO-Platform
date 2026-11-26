@@ -321,7 +321,7 @@ public sealed class DurableCrawlWorker(
                     started_at = COALESCE(started_at, SYSUTCDATETIME())
                 WHERE id = @crawlRunId
                   AND tenant_id = @tenantId
-                  AND status = N'queued';
+                  AND status IN (N'queued', N'running');
                 """,
                 cancellationToken,
                 ("@crawlRunId", crawlRunId, DbType.Guid),

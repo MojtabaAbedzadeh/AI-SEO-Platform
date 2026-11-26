@@ -17,6 +17,7 @@ on:
       - feature/durable-crawl-worker
       - feature/seo-scoring-core
       - feature/seo-scoring-persistence
+      - feature/customer-dashboard-foundation
   push:
     branches:
       - main
@@ -28,6 +29,7 @@ on:
       - feature/durable-crawl-worker
       - feature/seo-scoring-core
       - feature/seo-scoring-persistence
+      - feature/customer-dashboard-foundation
 
 permissions:
   contents: read

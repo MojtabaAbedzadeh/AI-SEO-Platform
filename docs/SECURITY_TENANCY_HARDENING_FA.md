@@ -33,7 +33,23 @@
 
 اسکریپت `database/sqlserver/002_tenant_row_level_security.sql` دیگر در هر اجرا Policy را Drop و Recreate نمی‌کند. در اجرای نخست Policy ایجاد می‌شود و در اجراهای بعدی فقط در صورت غیرفعال بودن، دوباره فعال می‌شود.
 
-این اسکریپت هنوز فقط جدول‌های `dbo.sites` و `dbo.licenses` را محافظت می‌کند.
+اسکریپت پایه `database/sqlserver/002_tenant_row_level_security.sql` جدول‌های `dbo.sites` و `dbo.licenses` را محافظت می‌کند. Migrationهای بعدی Predicateهای RLS را به جدول‌های Crawl اضافه کرده‌اند.
+
+### پوشش فعلی RLS
+
+در شاخه فعلی، ۱۰ جدول tenant-owned با ۵ predicate برای هر جدول محافظت می‌شوند:
+- `dbo.sites`
+- `dbo.licenses`
+- `dbo.crawl_queue`
+- `dbo.crawl_page_results`
+- `dbo.crawl_page_headings`
+- `dbo.crawl_page_links`
+- `dbo.crawl_page_images`
+- `dbo.crawl_page_alternate_languages`
+- `dbo.crawl_page_structured_data`
+- `dbo.crawl_runs`
+
+تست Integration با SQL Server تعداد ۵۰ predicate روی این ۱۰ جدول را بررسی می‌کند. جدول‌های tenant-owned جدید نیز باید در همان Migration مربوط به ایجاد جدول، Query Filter و RLS کامل داشته باشند.
 
 ## مرز اعتماد و محدودیت‌ها
 
@@ -68,8 +84,8 @@
 4. تلاش برای خواندن و تغییر Site متعلق به Tenant دیگر.
 5. اجرای چند درخواست متوالی برای بررسی پاک شدن SESSION_CONTEXT در connection pooling.
 6. بررسی مجوزهای SQL Runtime و اطمینان از نبود db_owner/sysadmin.
-7. افزودن تست خودکار Integration با SQL Server واقعی یا محیط تست معادل.
+7. اجرای تست خودکار Integration با SQL Server واقعی یا محیط تست معادل برای تمام ۱۰ جدول فعلی و هر جدول tenant-owned جدید.
 
 ## وضعیت
 
-این تغییرات سخت‌سازی اولیه‌اند. تا اجرای تست‌های Integration روی SQL Server و پوشش RLS برای تمام جدول‌های tenant-owned، سیستم نباید برای داده واقعی مشتریان در Production تلقی شود.
+این تغییرات سخت‌سازی اولیه‌اند. با وجود پوشش فعلی ۱۰ جدول و تست ۵۰ predicate، این وضعیت به‌تنهایی آمادگی Production را ثابت نمی‌کند. مجوزهای Runtime، connection pooling، تمام مسیرهای نوشتن و هر جدول tenant-owned جدید باید پیش از انتشار نهایی اعتبارسنجی شوند.

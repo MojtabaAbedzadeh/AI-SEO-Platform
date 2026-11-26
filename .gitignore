@@ -26,8 +26,4 @@ coverage/
 # Node.js / frontend build artifacts
 **/node_modules/
 **/dist/
-
-# Node.js / frontend build artifacts
-**/node_modules/
-**/dist/
 **/.vite/

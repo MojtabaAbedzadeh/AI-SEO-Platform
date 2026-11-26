@@ -94,9 +94,9 @@ export async function crawlSite(session: Session, siteId: string) {
   );
   return result.data;
 }
-export async function listPages(session: Session, siteId: string): Promise<PageList> {
+export async function listPages(session: Session, siteId: string, page = 1): Promise<PageList> {
   const result = await request<Envelope<PageList>>(
-    "/api/v1/sites/" + siteId + "/pages?page=1&pageSize=50",
+    "/api/v1/sites/" + siteId + "/pages?page=" + page + "&pageSize=50",
     { token: session.accessToken, tenantId: session.activeTenantId }
   );
   return result.data;

@@ -47,8 +47,10 @@ public sealed class AddCrawlRunHistory : Migration
         // before executing its ALTER TABLE statement, so referencing crawl_run_id
         // later in the same batch can fail with "Invalid column name".
         migrationBuilder.Sql("""
-            -- Preserve the current queue and page snapshot as one baseline run
-            -- per site. New runs will receive their own queue rows from this point on.
+            -- RLS filters crawl_queue by SESSION_CONTEXT('tenant_id'). A migration
+            -- connection has no request tenant, so backfill one tenant at a time
+            -- instead of disabling the security policy or reading across tenants.
+            DECLARE @tenantId uniqueidentifier;
             DECLARE @legacyRuns TABLE
             (
                 tenant_id uniqueidentifier NOT NULL,
@@ -56,55 +58,100 @@ public sealed class AddCrawlRunHistory : Migration
                 id uniqueidentifier NOT NULL
             );
 
-            INSERT @legacyRuns (tenant_id, site_id, id)
-            SELECT legacy.tenant_id, legacy.site_id, NEWID()
-            FROM
-            (
-                SELECT DISTINCT tenant_id, site_id
-                FROM dbo.crawl_queue
-            ) AS legacy;
+            DECLARE tenant_cursor CURSOR LOCAL FAST_FORWARD FOR
+                SELECT id
+                FROM dbo.tenants
+                ORDER BY id;
 
-            INSERT dbo.crawl_runs
-                (id, tenant_id, site_id, status, created_at, started_at, completed_at)
-            SELECT
-                legacy.id,
-                queue.tenant_id,
-                queue.site_id,
-                CASE
-                    WHEN SUM(CASE
-                        WHEN queue.status = N'leased'
-                          OR (queue.status = N'pending' AND queue.started_at IS NOT NULL)
-                        THEN 1 ELSE 0 END) > 0
-                        THEN N'running'
-                    WHEN SUM(CASE WHEN queue.status = N'pending' THEN 1 ELSE 0 END) > 0
-                        THEN N'queued'
-                    WHEN SUM(CASE WHEN queue.status = N'failed' THEN 1 ELSE 0 END) > 0
-                        THEN CASE
-                            WHEN SUM(CASE WHEN queue.status = N'completed' THEN 1 ELSE 0 END) > 0
-                                THEN N'completed_with_errors'
-                            ELSE N'failed'
+            BEGIN TRY
+                OPEN tenant_cursor;
+                FETCH NEXT FROM tenant_cursor INTO @tenantId;
+
+                WHILE @@FETCH_STATUS = 0
+                BEGIN
+                    EXEC sys.sp_set_session_context
+                        @key = N'tenant_id',
+                        @value = @tenantId;
+
+                    DELETE FROM @legacyRuns;
+
+                    INSERT @legacyRuns (tenant_id, site_id, id)
+                    SELECT legacy.tenant_id, legacy.site_id, NEWID()
+                    FROM
+                    (
+                        SELECT DISTINCT tenant_id, site_id
+                        FROM dbo.crawl_queue
+                        WHERE tenant_id = @tenantId
+                    ) AS legacy;
+
+                    INSERT dbo.crawl_runs
+                        (id, tenant_id, site_id, status, created_at, started_at, completed_at)
+                    SELECT
+                        legacy.id,
+                        queue.tenant_id,
+                        queue.site_id,
+                        CASE
+                            WHEN SUM(CASE
+                                WHEN queue.status = N'leased'
+                                  OR (queue.status = N'pending' AND queue.started_at IS NOT NULL)
+                                THEN 1 ELSE 0 END) > 0
+                                THEN N'running'
+                            WHEN SUM(CASE WHEN queue.status = N'pending' THEN 1 ELSE 0 END) > 0
+                                THEN N'queued'
+                            WHEN SUM(CASE WHEN queue.status = N'failed' THEN 1 ELSE 0 END) > 0
+                                THEN CASE
+                                    WHEN SUM(CASE WHEN queue.status = N'completed' THEN 1 ELSE 0 END) > 0
+                                        THEN N'completed_with_errors'
+                                    ELSE N'failed'
+                                END
+                            ELSE N'completed'
+                        END,
+                        MIN(queue.created_at),
+                        MIN(queue.started_at),
+                        CASE
+                            WHEN SUM(CASE WHEN queue.status IN (N'pending', N'leased') THEN 1 ELSE 0 END) > 0
+                                THEN NULL
+                            ELSE MAX(queue.completed_at)
                         END
-                    ELSE N'completed'
-                END,
-                MIN(queue.created_at),
-                MIN(queue.started_at),
-                CASE
-                    WHEN SUM(CASE WHEN queue.status IN (N'pending', N'leased') THEN 1 ELSE 0 END) > 0
-                        THEN NULL
-                    ELSE MAX(queue.completed_at)
-                END
-            FROM dbo.crawl_queue AS queue
-            INNER JOIN @legacyRuns AS legacy
-                ON legacy.tenant_id = queue.tenant_id
-               AND legacy.site_id = queue.site_id
-            GROUP BY legacy.id, queue.tenant_id, queue.site_id;
+                    FROM dbo.crawl_queue AS queue
+                    INNER JOIN @legacyRuns AS legacy
+                        ON legacy.tenant_id = queue.tenant_id
+                       AND legacy.site_id = queue.site_id
+                    WHERE queue.tenant_id = @tenantId
+                    GROUP BY legacy.id, queue.tenant_id, queue.site_id;
 
-            UPDATE queue
-            SET crawl_run_id = legacy.id
-            FROM dbo.crawl_queue AS queue
-            INNER JOIN @legacyRuns AS legacy
-                ON legacy.tenant_id = queue.tenant_id
-               AND legacy.site_id = queue.site_id;
+                    UPDATE queue
+                    SET crawl_run_id = legacy.id
+                    FROM dbo.crawl_queue AS queue
+                    INNER JOIN @legacyRuns AS legacy
+                        ON legacy.tenant_id = queue.tenant_id
+                       AND legacy.site_id = queue.site_id
+                    WHERE queue.tenant_id = @tenantId;
+
+                    FETCH NEXT FROM tenant_cursor INTO @tenantId;
+                END;
+
+                CLOSE tenant_cursor;
+                DEALLOCATE tenant_cursor;
+
+                -- Do not leak a migration tenant into the connection pool.
+                EXEC sys.sp_set_session_context
+                    @key = N'tenant_id',
+                    @value = NULL;
+            END TRY
+            BEGIN CATCH
+                IF CURSOR_STATUS('local', 'tenant_cursor') >= 0
+                    CLOSE tenant_cursor;
+
+                IF CURSOR_STATUS('local', 'tenant_cursor') > -3
+                    DEALLOCATE tenant_cursor;
+
+                EXEC sys.sp_set_session_context
+                    @key = N'tenant_id',
+                    @value = NULL;
+
+                THROW;
+            END CATCH;
 
             ALTER TABLE dbo.crawl_queue
                 ALTER COLUMN crawl_run_id uniqueidentifier NOT NULL;

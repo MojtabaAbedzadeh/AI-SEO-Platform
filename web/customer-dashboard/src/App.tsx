@@ -152,6 +152,9 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("overview");
   const [sites, setSites] = useState<Site[]>([]);
   const [runs, setRuns] = useState<CrawlRun[]>([]);
+  const [runPageNumber, setRunPageNumber] = useState(1);
+  const [runTotalPages, setRunTotalPages] = useState(0);
+  const [runTotalCount, setRunTotalCount] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState("");
   const [busyRuns, setBusyRuns] = useState(false);
   const [siteId, setSiteId] = useState("");
@@ -228,25 +231,34 @@ export default function App() {
   useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) {
       setRuns([]);
+      setRunTotalPages(0);
+      setRunTotalCount(0);
       setSelectedRunId("");
       setPageResult(null);
       return;
     }
     let live = true;
     setBusyRuns(true);
-    listCrawlRuns(session, siteId).then((result) => {
+    listCrawlRuns(session, siteId, runPageNumber).then((result) => {
       if (!live) return;
       setRuns(result.items);
+      setRunTotalPages(result.totalPages);
+      setRunTotalCount(result.totalCount);
       setSelectedRunId((old) =>
         result.items.some((run) => run.id === old) ? old : (result.items[0]?.id ?? "")
       );
     }).catch((err) => {
-      if (live) setToast(err instanceof Error ? err.message : "دریافت تاریخچه خزش ناموفق بود.");
+      if (live) {
+        setRuns([]);
+        setRunTotalPages(0);
+        setRunTotalCount(0);
+        setToast(err instanceof Error ? err.message : "دریافت تاریخچه خزش ناموفق بود.");
+      }
     }).finally(() => {
       if (live) setBusyRuns(false);
     });
     return () => { live = false; };
-  }, [session?.accessToken, session?.activeTenantId, siteId, refresh]);
+  }, [session?.accessToken, session?.activeTenantId, siteId, runPageNumber, refresh]);
 
   useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) { setPageResult(null); return; }
@@ -266,7 +278,7 @@ export default function App() {
   async function createWebsite(input: { name: string; url: string }) {
     if (!session) return;
     const site = await addSite(session, input);
-    setSites((old) => [site, ...old]); setSiteId(site.id); setSelectedRunId(""); setAddOpen(false); setTab("sites");
+    setSites((old) => [site, ...old]); setSiteId(site.id); setRunPageNumber(1); setSelectedRunId(""); setAddOpen(false); setTab("sites");
     setToast("وب‌سایت با موفقیت ثبت شد.");
   }
   async function requestCrawl(id: string) {
@@ -276,6 +288,7 @@ export default function App() {
       const result = await crawlSite(session, id);
       if (result.crawlRunId) setSelectedRunId(result.crawlRunId);
       setPageNumber(1);
+      setRunPageNumber(1);
       setToast(result.duplicate ? "درخواست خزش این سایت از قبل در صف قرار دارد." : "درخواست خزش ثبت شد و در صف پردازش قرار گرفت.");
       setRefresh((value) => value + 1);
     } catch (err) { setToast(err instanceof Error ? err.message : "ثبت درخواست خزش ناموفق بود."); }
@@ -296,7 +309,7 @@ export default function App() {
     <aside className={"sidebar " + (mobileMenu ? "open" : "")}>
       <div className="sidebar-brand"><div className="brand-mark"><Sparkles size={21} /></div><div><b>AI SEO</b><small>PLATFORM</small></div><button className="icon close-menu" onClick={() => setMobileMenu(false)}><X size={18} /></button></div>
       <span className="side-caption">فضای کاری</span>
-      <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><select className="tenant-switch" aria-label="انتخاب فضای کاری" value={session.activeTenantId} onChange={(event) => { setSiteId(""); setSelectedRunId(""); setPageNumber(1); setPageResult(null); setAuth({ ...session, activeTenantId: event.target.value }); }}>{session.tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+      <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><select className="tenant-switch" aria-label="انتخاب فضای کاری" value={session.activeTenantId} onChange={(event) => { setSiteId(""); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); setPageResult(null); setAuth({ ...session, activeTenantId: event.target.value }); }}>{session.tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       <span className="side-caption nav-label">منوی اصلی</span>
       <nav>{tabs.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (tab === item.id ? "active" : "")} onClick={() => { setTab(item.id); setMobileMenu(false); }}><Icon size={18} /><span>{item.label}</span>{item.id === "issues" && issues.length > 0 && <small>{issues.length.toLocaleString("fa-IR")}</small>}</button>; })}</nav>
       <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18} /><b>نیاز به راهنمایی دارید؟</b><p>برای راهنمایی درباره گزارش‌ها با پشتیبانی در ارتباط باشید.</p><small className="support-soon">بخش پشتیبانی به‌زودی فعال می‌شود</small></div><button className="profile" onClick={logout}><span>{session.user.displayName.slice(0, 1)}</span><div><b>{session.user.displayName}</b><small>{session.user.email}</small></div><LogOut size={16} /></button></div>
@@ -318,21 +331,21 @@ export default function App() {
             <section className="columns">
               <div className="panel">
                 <div className="panel-head"><div><h3>وضعیت تحلیل سایت</h3><p>یک وب‌سایت را برای مشاهده گزارش انتخاب کنید.</p></div><BarChart3 size={20} /></div>
-                <div className="select-row"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setSelectedRunId(""); setPageNumber(1); }}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
+                <div className="select-row"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
                 <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین فقط بر اساس صفحات دریافت‌شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
                 <div className="panel-actions"><button className="primary" disabled={!selectedSite || busyCrawl === selectedSite.id} onClick={() => selectedSite && requestCrawl(selectedSite.id)}>{busyCrawl === selectedSite?.id ? <RefreshCw className="spin" size={15} /> : <Zap size={15} />} شروع خزش سایت</button><button className="link-button" onClick={() => setTab("pages")}>مشاهده صفحات <ArrowDownLeft size={15} /></button></div>
               </div>
               <div className="panel">
                 <div className="panel-head"><div><h3>وب‌سایت‌های شما</h3><p>مدیریت سریع سایت‌های ثبت‌شده</p></div><button className="icon" onClick={() => setTab("sites")}><ArrowUpLeft size={17} /></button></div>
-                {sites.slice(0, 4).map((site) => <button className="quick-site" key={site.id} onClick={() => { setSiteId(site.id); setSelectedRunId(""); setPageNumber(1); }}><span className="site-symbol"><Globe2 size={17} /></span><span className="site-copy"><b>{site.name}</b><small>{site.normalizedDomain}</small></span><i className={"status " + site.status}>{statusText(site.status)}</i></button>)}
+                {sites.slice(0, 4).map((site) => <button className="quick-site" key={site.id} onClick={() => { setSiteId(site.id); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}><span className="site-symbol"><Globe2 size={17} /></span><span className="site-copy"><b>{site.name}</b><small>{site.normalizedDomain}</small></span><i className={"status " + site.status}>{statusText(site.status)}</i></button>)}
                 <button className="all-link" onClick={() => setTab("sites")}>مدیریت همه وب‌سایت‌ها <ArrowDownLeft size={14} /></button>
               </div>
             </section>
             <section className="panel"><div className="panel-head"><div><h3>آخرین صفحات تحلیل‌شده</h3><p>آخرین نتایج ذخیره‌شده برای سایت انتخاب‌شده</p></div><button className="link-button" onClick={() => setTab("pages")}>همه صفحات <ArrowDownLeft size={14} /></button></div>{busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت اطلاعات...</div> : pages.length ? <PageTable pages={pages.slice(0, 5)} open={openPage} /> : <Empty title="هنوز صفحه‌ای تحلیل نشده است" description="با شروع خزش، نتایج صفحات در این قسمت نمایش داده می‌شوند." />}</section>
           </>}
         </>}
-        {tab === "sites" && <><section className="section-heading"><div><span className="kicker">مدیریت دارایی‌ها</span><h2>وب‌سایت‌های متصل</h2><p>سایت‌های فضای کاری خود را مدیریت و برای آن‌ها درخواست خزش ثبت کنید.</p></div><button className="primary" onClick={() => setAddOpen(true)}><Plus size={16} /> افزودن وب‌سایت</button></section>{busySites ? <div className="panel loading">در حال دریافت سایت‌ها...</div> : sites.length ? <div className="site-grid">{sites.map((site) => <article className="site-card" key={site.id}><div className="site-card-top"><span className="site-symbol large"><Globe2 size={20} /></span><i className={"status " + site.status}>{statusText(site.status)}</i></div><h3>{site.name}</h3><a href={site.canonicalUrl} target="_blank" rel="noreferrer" dir="ltr">{site.normalizedDomain} <ExternalLink size={12} /></a><div className="site-meta"><span>CMS</span><b>WordPress</b><span>تاریخ ثبت</span><b>{dateText(site.createdAt)}</b></div><div className="site-buttons"><button className="primary" disabled={busyCrawl === site.id} onClick={() => requestCrawl(site.id)}><Zap size={14} /> شروع خزش</button><button className="secondary" onClick={() => { setSiteId(site.id); setSelectedRunId(""); setPageNumber(1); setTab("pages"); }}>مشاهده صفحات</button></div></article>)}</div> : <div className="panel"><Empty title="هنوز وب‌سایتی ثبت نکرده‌اید" description="با افزودن آدرس وب‌سایت، اولین تحلیل خود را شروع کنید." action={<button className="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> افزودن سایت</button>} /></div>}</>}
-        {tab === "pages" && <><section className="section-heading"><div><span className="kicker">گزارش خزش</span><h2>تحلیل صفحات</h2><p>اطلاعات استخراج‌شده و امتیاز سئوی صفحات را بررسی کنید.</p></div><div className="toolbar"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setSelectedRunId(""); setPageNumber(1); }}><option value="">انتخاب وب‌سایت</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select><select aria-label="انتخاب اجرای خزش" value={selectedRunId} onChange={(e) => { setSelectedRunId(e.target.value); setPageNumber(1); }} disabled={!runs.length}><option value="">آخرین اجرا</option>{runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}</select><button className="secondary" onClick={() => setRefresh((v) => v + 1)}><RefreshCw size={14} /> به‌روزرسانی</button></div></section><section className="panel"><div className="panel-head"><div><h3>فهرست صفحات</h3><p>{selectedRun ? "نتایج اجرای " + dateText(selectedRun.createdAt) : "آخرین نتایج ذخیره‌شده"} · {(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} صفحه</p></div></div>{!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده نتایج، از فهرست بالا یک سایت را انتخاب کنید." /> : busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت صفحات...</div> : pages.length ? <><PageTable pages={pages} open={openPage} /><div className="pagination" dir="rtl"><span>صفحه {pageNumber.toLocaleString("fa-IR")} از {(pageResult?.totalPages ?? 1).toLocaleString("fa-IR")} · {(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} نتیجه</span><div><button className="secondary" disabled={pageNumber <= 1 || busyPages} onClick={() => setPageNumber((value) => Math.max(1, value - 1))}>قبلی</button><button className="secondary" disabled={pageNumber >= (pageResult?.totalPages ?? 1) || busyPages} onClick={() => setPageNumber((value) => Math.min(pageResult?.totalPages ?? value, value + 1))}>بعدی</button></div></div></> : <Empty title="نتیجه‌ای برای نمایش وجود ندارد" description="هنوز صفحه‌ای برای این سایت ذخیره نشده است. خزش سایت را از بخش وب‌سایت‌ها شروع کنید." />}</section></>}
+        {tab === "sites" && <><section className="section-heading"><div><span className="kicker">مدیریت دارایی‌ها</span><h2>وب‌سایت‌های متصل</h2><p>سایت‌های فضای کاری خود را مدیریت و برای آن‌ها درخواست خزش ثبت کنید.</p></div><button className="primary" onClick={() => setAddOpen(true)}><Plus size={16} /> افزودن وب‌سایت</button></section>{busySites ? <div className="panel loading">در حال دریافت سایت‌ها...</div> : sites.length ? <div className="site-grid">{sites.map((site) => <article className="site-card" key={site.id}><div className="site-card-top"><span className="site-symbol large"><Globe2 size={20} /></span><i className={"status " + site.status}>{statusText(site.status)}</i></div><h3>{site.name}</h3><a href={site.canonicalUrl} target="_blank" rel="noreferrer" dir="ltr">{site.normalizedDomain} <ExternalLink size={12} /></a><div className="site-meta"><span>CMS</span><b>WordPress</b><span>تاریخ ثبت</span><b>{dateText(site.createdAt)}</b></div><div className="site-buttons"><button className="primary" disabled={busyCrawl === site.id} onClick={() => requestCrawl(site.id)}><Zap size={14} /> شروع خزش</button><button className="secondary" onClick={() => { setSiteId(site.id); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); setTab("pages"); }}>مشاهده صفحات</button></div></article>)}</div> : <div className="panel"><Empty title="هنوز وب‌سایتی ثبت نکرده‌اید" description="با افزودن آدرس وب‌سایت، اولین تحلیل خود را شروع کنید." action={<button className="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> افزودن سایت</button>} /></div>}</>}
+        {tab === "pages" && <><section className="section-heading"><div><span className="kicker">گزارش خزش</span><h2>تحلیل صفحات</h2><p>اطلاعات استخراج‌شده و امتیاز سئوی صفحات را بررسی کنید.</p></div><div className="toolbar"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}><option value="">انتخاب وب‌سایت</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select><select aria-label="انتخاب اجرای خزش" value={selectedRunId} onChange={(e) => { setSelectedRunId(e.target.value); setPageNumber(1); }} disabled={!runs.length}><option value="">آخرین اجرا</option>{runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}</select><button className="secondary" onClick={() => setRefresh((v) => v + 1)}><RefreshCw size={14} /> به‌روزرسانی</button></div></section><section className="panel"><div className="panel-head"><div><h3>فهرست صفحات</h3><p>{selectedRun ? "نتایج اجرای " + dateText(selectedRun.createdAt) : "آخرین نتایج ذخیره‌شده"} · {(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} صفحه</p></div></div>{!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده نتایج، از فهرست بالا یک سایت را انتخاب کنید." /> : busyPages ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت صفحات...</div> : pages.length ? <><PageTable pages={pages} open={openPage} /><div className="pagination" dir="rtl"><span>صفحه {pageNumber.toLocaleString("fa-IR")} از {(pageResult?.totalPages ?? 1).toLocaleString("fa-IR")} · {(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} نتیجه</span><div><button className="secondary" disabled={pageNumber <= 1 || busyPages} onClick={() => setPageNumber((value) => Math.max(1, value - 1))}>قبلی</button><button className="secondary" disabled={pageNumber >= (pageResult?.totalPages ?? 1) || busyPages} onClick={() => setPageNumber((value) => Math.min(pageResult?.totalPages ?? value, value + 1))}>بعدی</button></div></div></> : <Empty title="نتیجه‌ای برای نمایش وجود ندارد" description="هنوز صفحه‌ای برای این سایت ذخیره نشده است. خزش سایت را از بخش وب‌سایت‌ها شروع کنید." />}</section></>}
 
         {tab === "history" && <>
           <section className="section-heading">
@@ -342,7 +355,7 @@ export default function App() {
               <p>هر اجرا گزارش مستقل خود را دارد و نتایج اجراهای قبلی حفظ می‌شوند.</p>
             </div>
             <div className="toolbar">
-              <select value={siteId} onChange={(e) => { setSiteId(e.target.value); setSelectedRunId(""); setPageNumber(1); }}>
+              <select value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}>
                 <option value="">انتخاب وب‌سایت</option>
                 {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
               </select>
@@ -353,25 +366,34 @@ export default function App() {
           </section>
           <section className="panel">
             <div className="panel-head">
-              <div><h3>اجراهای ثبت‌شده</h3><p>{runs.length.toLocaleString("fa-IR")} اجرای اخیر برای سایت انتخاب‌شده</p></div>
+              <div><h3>اجراهای ثبت‌شده</h3><p>{runTotalCount.toLocaleString("fa-IR")} اجرا برای سایت انتخاب‌شده</p></div>
               <button className="secondary" onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={14} /> به‌روزرسانی</button>
             </div>
             {!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده تاریخچه، از فهرست بالا یک سایت را انتخاب کنید." /> :
               busyRuns ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت تاریخچه...</div> :
-              runs.length ? <div className="table-scroll">
-                <table className="run-history">
-                  <thead><tr><th>زمان اجرا</th><th>وضعیت</th><th>صفحات</th><th>موفق</th><th>ناموفق</th><th>میانگین امتیاز</th><th></th></tr></thead>
-                  <tbody>{runs.map((run) => <tr key={run.id}>
-                    <td>{dateText(run.createdAt)}</td>
-                    <td><span className={"run-status " + run.status}>{crawlRunStatusText(run.status)}</span></td>
-                    <td>{run.totalPages.toLocaleString("fa-IR")}</td>
-                    <td>{run.successfulPages.toLocaleString("fa-IR")}</td>
-                    <td>{run.failedPages.toLocaleString("fa-IR")}</td>
-                    <td><Score value={run.averageSeoScore} /></td>
-                    <td><button className="link-button" onClick={() => { setSelectedRunId(run.id); setPageNumber(1); setTab("pages"); }}>مشاهده صفحات</button></td>
-                  </tr>)}</tbody>
-                </table>
-              </div> : <Empty title="هنوز اجرایی ثبت نشده است" description="با شروع خزش، هر اجرا و نتایج آن در این بخش نگهداری می‌شود." />}
+              runs.length ? <>
+                <div className="table-scroll">
+                  <table className="run-history">
+                    <thead><tr><th>زمان اجرا</th><th>وضعیت</th><th>صفحات</th><th>موفق</th><th>ناموفق</th><th>میانگین امتیاز</th><th></th></tr></thead>
+                    <tbody>{runs.map((run) => <tr key={run.id}>
+                      <td>{dateText(run.createdAt)}</td>
+                      <td><span className={"run-status " + run.status}>{crawlRunStatusText(run.status)}</span></td>
+                      <td>{run.totalPages.toLocaleString("fa-IR")}</td>
+                      <td>{run.successfulPages.toLocaleString("fa-IR")}</td>
+                      <td>{run.failedPages.toLocaleString("fa-IR")}</td>
+                      <td><Score value={run.averageSeoScore} /></td>
+                      <td><button className="link-button" onClick={() => { setSelectedRunId(run.id); setPageNumber(1); setTab("pages"); }}>مشاهده صفحات</button></td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+                <div className="pagination" dir="rtl">
+                  <span>صفحه {runPageNumber.toLocaleString("fa-IR")} از {runTotalPages.toLocaleString("fa-IR")} · {runTotalCount.toLocaleString("fa-IR")} اجرا</span>
+                  <div>
+                    <button className="secondary" disabled={runPageNumber <= 1 || busyRuns} onClick={() => setRunPageNumber((value) => Math.max(1, value - 1))}>قبلی</button>
+                    <button className="secondary" disabled={runPageNumber >= runTotalPages || busyRuns} onClick={() => setRunPageNumber((value) => Math.min(runTotalPages, value + 1))}>بعدی</button>
+                  </div>
+                </div>
+              </> : <Empty title="هنوز اجرایی ثبت نشده است" description="با شروع خزش، هر اجرا و نتایج آن در این بخش نگهداری می‌شود." />}
           </section>
         </>}
 

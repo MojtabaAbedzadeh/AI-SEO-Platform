@@ -156,8 +156,7 @@ public sealed class CrawlRunsController(
                 pageSize,
                 totalCount,
                 totalPages = totalCount == 0 ? 0L : (long)Math.Ceiling(totalCount / (double)pageSize),
-                items,
-                issueChanges
+                items
             }
         });
     }
@@ -572,7 +571,8 @@ public sealed class CrawlRunsController(
                 pageSize,
                 totalCount,
                 totalPages = totalCount == 0 ? 0L : (long)Math.Ceiling(totalCount / (double)pageSize),
-                items
+                items,
+                issueChanges
             }
         });
     }

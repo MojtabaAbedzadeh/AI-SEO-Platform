@@ -226,46 +226,46 @@ public sealed class DurableCrawlWorker(
                             ("@siteId", item.SiteId, DbType.Guid),
                             ("@tenantId", tenantId, DbType.Guid));
 
-                            await ExecuteInTransactionAsync(connection, completionTransaction, """
-                                UPDATE dbo.crawl_runs
-                                SET status = CASE
+                        await ExecuteInTransactionAsync(connection, completionTransaction, """
+                            UPDATE dbo.crawl_runs
+                            SET status = CASE
+                                    WHEN EXISTS
+                                    (
+                                        SELECT 1 FROM dbo.crawl_queue
+                                        WHERE tenant_id = @tenantId
+                                          AND crawl_run_id = @crawlRunId
+                                          AND status = N'failed'
+                                    )
+                                    THEN CASE
                                         WHEN EXISTS
                                         (
                                             SELECT 1 FROM dbo.crawl_queue
                                             WHERE tenant_id = @tenantId
                                               AND crawl_run_id = @crawlRunId
-                                              AND status = N'failed'
+                                              AND status = N'completed'
                                         )
-                                        THEN CASE
-                                            WHEN EXISTS
-                                            (
-                                                SELECT 1 FROM dbo.crawl_queue
-                                                WHERE tenant_id = @tenantId
-                                                  AND crawl_run_id = @crawlRunId
-                                                  AND status = N'completed'
-                                            )
-                                            THEN N'completed_with_errors'
-                                            ELSE N'failed'
-                                        END
-                                        ELSE N'completed'
-                                    END,
-                                    completed_at = SYSUTCDATETIME()
-                                WHERE id = @crawlRunId
-                                  AND tenant_id = @tenantId
-                                  AND site_id = @siteId
-                                  AND status IN (N'queued', N'running')
-                                  AND NOT EXISTS
-                                  (
-                                      SELECT 1 FROM dbo.crawl_queue
-                                      WHERE tenant_id = @tenantId
-                                        AND crawl_run_id = @crawlRunId
-                                        AND status IN (N'pending', N'leased')
-                                  );
-                                """,
-                                cancellationToken,
-                                ("@tenantId", tenantId, DbType.Guid),
-                                ("@crawlRunId", item.CrawlRunId, DbType.Guid),
-                                ("@siteId", item.SiteId, DbType.Guid));
+                                        THEN N'completed_with_errors'
+                                        ELSE N'failed'
+                                    END
+                                    ELSE N'completed'
+                                END,
+                                completed_at = SYSUTCDATETIME()
+                            WHERE id = @crawlRunId
+                              AND tenant_id = @tenantId
+                              AND site_id = @siteId
+                              AND status IN (N'queued', N'running')
+                              AND NOT EXISTS
+                              (
+                                  SELECT 1 FROM dbo.crawl_queue
+                                  WHERE tenant_id = @tenantId
+                                    AND crawl_run_id = @crawlRunId
+                                    AND status IN (N'pending', N'leased')
+                              );
+                            """,
+                            cancellationToken,
+                            ("@tenantId", tenantId, DbType.Guid),
+                            ("@crawlRunId", item.CrawlRunId, DbType.Guid),
+                            ("@siteId", item.SiteId, DbType.Guid));
 
                         await completionTransaction.CommitAsync(cancellationToken);
                     }

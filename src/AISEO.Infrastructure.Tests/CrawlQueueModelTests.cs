@@ -41,6 +41,42 @@ public sealed class CrawlQueueModelTests
     }
 
     [Fact]
+    public async Task CrawlRunQueryFilterReturnsOnlyCurrentTenantRuns()
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var tenantContext = new TenantContext();
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        await using (var seed = new AppDbContext(options, tenantContext))
+        {
+            seed.CrawlRuns.AddRange(
+                new CrawlRun
+                {
+                    TenantId = tenantA,
+                    SiteId = Guid.NewGuid(),
+                    Status = "completed"
+                },
+                new CrawlRun
+                {
+                    TenantId = tenantB,
+                    SiteId = Guid.NewGuid(),
+                    Status = "running"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        tenantContext.Set(tenantA);
+        await using var scoped = new AppDbContext(options, tenantContext);
+        var visible = await scoped.CrawlRuns.ToListAsync();
+
+        Assert.Single(visible);
+        Assert.Equal(tenantA, visible[0].TenantId);
+    }
+
+    [Fact]
     public async Task CrawlQueueQueryFilterReturnsOnlyCurrentTenantEntries()
     {
         var tenantA = Guid.NewGuid();

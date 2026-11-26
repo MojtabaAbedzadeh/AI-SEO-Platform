@@ -101,7 +101,7 @@ public sealed class CrawlPageResultsController(
                 """;
             AddParameter(countCommand, "@tenantId", tenantId, DbType.Guid);
             AddParameter(countCommand, "@siteId", siteId, DbType.Guid);
-            AddParameter(countCommand, "@crawlRunId", effectiveRunId.HasValue ? effectiveRunId.Value : DBNull.Value, DbType.Guid);
+            AddParameter(countCommand, "@crawlRunId", effectiveRunId.HasValue ? (object)effectiveRunId.Value : DBNull.Value, DbType.Guid);
             totalCount = Convert.ToInt64(await countCommand.ExecuteScalarAsync(cancellationToken));
         }
 
@@ -140,7 +140,7 @@ public sealed class CrawlPageResultsController(
 
             AddParameter(command, "@tenantId", tenantId, DbType.Guid);
             AddParameter(command, "@siteId", siteId, DbType.Guid);
-            AddParameter(command, "@crawlRunId", effectiveRunId.HasValue ? effectiveRunId.Value : DBNull.Value, DbType.Guid);
+            AddParameter(command, "@crawlRunId", effectiveRunId.HasValue ? (object)effectiveRunId.Value : DBNull.Value, DbType.Guid);
             AddParameter(command, "@offset", offset, DbType.Int64);
             AddParameter(command, "@pageSize", pageSize, DbType.Int32);
 

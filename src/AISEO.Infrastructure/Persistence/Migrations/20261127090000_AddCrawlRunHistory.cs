@@ -112,10 +112,6 @@ public sealed class AddCrawlRunHistory : Migration
             CREATE INDEX IX_crawl_queue_tenant_site_crawl_run
                 ON dbo.crawl_queue (tenant_id, site_id, crawl_run_id);
 
-            -- The new composite index covers the tenant/site prefix. Remove
-            -- the now-redundant two-column index to avoid duplicate maintenance.
-            DROP INDEX IX_crawl_queue_tenant_id_site_id ON dbo.crawl_queue;
-
             CREATE INDEX IX_crawl_queue_tenant_run_status
                 ON dbo.crawl_queue (tenant_id, crawl_run_id, status);
 
@@ -170,10 +166,6 @@ public sealed class AddCrawlRunHistory : Migration
 
             CREATE UNIQUE INDEX UX_crawl_queue_site_url
                 ON dbo.crawl_queue (site_id, normalized_url);
-
-            -- Restore the legacy index when rolling back crawl-run history.
-            CREATE INDEX IX_crawl_queue_tenant_id_site_id
-                ON dbo.crawl_queue (tenant_id, site_id);
 
             ALTER TABLE dbo.crawl_queue DROP COLUMN crawl_run_id;
             DROP TABLE dbo.crawl_runs;

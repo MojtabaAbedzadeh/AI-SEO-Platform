@@ -1,6 +1,9 @@
+using AISEO.Api.Controllers;
 using AISEO.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Xunit;
 
 namespace AISEO.SqlServer.IntegrationTests;
@@ -356,6 +359,52 @@ public sealed class RealMigrationRlsTests
                 Assert.Equal(2, Convert.ToInt32(await repeatedUrlCount.ExecuteScalarAsync()));
             }
 
+            // The comparison endpoint matches successful page results by normalized URL.
+            var repeatedPageResultId = await InsertPageResultAsync(
+                connection, tenantA, siteA, repeatedUrlQueueId, "a");
+            await using (var updateRepeatedScore = connection.CreateCommand())
+            {
+                updateRepeatedScore.CommandText = """
+                    UPDATE dbo.crawl_page_results
+                    SET seo_score = 92.50,
+                        seo_score_json = N'{"overallScore":92.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[]}'
+                    WHERE id = @pageResultId AND tenant_id = @tenantA;
+                    """;
+                updateRepeatedScore.Parameters.AddWithValue("@pageResultId", repeatedPageResultId);
+                updateRepeatedScore.Parameters.AddWithValue("@tenantA", tenantA);
+                Assert.Equal(1, await updateRepeatedScore.ExecuteNonQueryAsync());
+            }
+
+            var comparisonTenantContext = new TenantContext();
+            comparisonTenantContext.Set(tenantA);
+            var comparisonOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseSqlServer(connection)
+                .Options;
+            await using (var comparisonDb = new AppDbContext(comparisonOptions, comparisonTenantContext))
+            {
+                var controller = new CrawlRunsController(comparisonDb, comparisonTenantContext);
+                var action = await controller.Compare(
+                    siteA, runA!.Value, nextRunId, 1, 50, CancellationToken.None);
+                var ok = Assert.IsType<OkObjectResult>(action);
+                var payload = JsonSerializer.SerializeToElement(
+                    ok.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var summary = payload.GetProperty("data").GetProperty("summary");
+
+                Assert.Equal(1, summary.GetProperty("matchedPages").GetInt64());
+                Assert.Equal(1, summary.GetProperty("improvedPages").GetInt64());
+                Assert.Equal(5m, summary.GetProperty("averageSeoScoreDelta").GetDecimal());
+
+                var comparedItems = payload.GetProperty("data").GetProperty("items");
+                Assert.Single(comparedItems.EnumerateArray());
+                Assert.Equal("improved", comparedItems[0].GetProperty("changeType").GetString());
+                Assert.Equal(5m, comparedItems[0].GetProperty("scoreDelta").GetDecimal());
+
+                var crossTenantAction = await controller.Compare(
+                    siteA, runA.Value, runB!.Value, 1, 50, CancellationToken.None);
+                Assert.IsType<NotFoundObjectResult>(crossTenantAction);
+            }
+
+
             await ClearTenantAsync(connection);
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.sites;"));
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.licenses;"));
@@ -386,6 +435,9 @@ public sealed class RealMigrationRlsTests
             await using (var repeatedRunCleanup = connection.CreateCommand())
             {
                 repeatedRunCleanup.CommandText = """
+                    DELETE FROM dbo.crawl_page_results
+                    WHERE crawl_queue_id = @queueId AND tenant_id = @tenantA;
+
                     DELETE FROM dbo.crawl_queue
                     WHERE id = @queueId AND tenant_id = @tenantA;
 

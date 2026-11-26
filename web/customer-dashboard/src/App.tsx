@@ -1,25 +1,26 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
-  Activity, AlertCircle, ArrowDownLeft, ArrowUpLeft, BarChart3, Check,
+  Activity, AlertCircle, ArrowDownLeft, ArrowLeftRight, ArrowUpLeft, BarChart3, Check,
   CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
   History, Menu, Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, X, Zap
 } from "lucide-react";
-import { addSite, crawlSite, currentUser, listCrawlRuns, listPages, listSites, pageDetail, signIn } from "./lib/api";
-import type { CrawlRun, Issue, Page, PageDetail, Session, Site } from "./types";
+import { addSite, compareCrawlRuns, crawlSite, currentUser, listCrawlRuns, listPages, listSites, pageDetail, signIn } from "./lib/api";
+import type { CrawlRun, CrawlRunComparison, Issue, Page, PageDetail, Session, Site } from "./types";
 
-type Tab = "overview" | "sites" | "pages" | "history" | "issues" | "settings";
+type Tab = "overview" | "sites" | "pages" | "history" | "comparison" | "issues" | "settings";
 const STORAGE_KEY = "aiseo.customer.session";
 const tabs: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
   { id: "overview", label: "نمای کلی", icon: LayoutDashboard },
   { id: "sites", label: "وب‌سایت‌های من", icon: Globe2 },
   { id: "pages", label: "تحلیل صفحات", icon: BarChart3 },
   { id: "history", label: "تاریخچه خزش", icon: History },
+  { id: "comparison", label: "مقایسه اجراها", icon: ArrowLeftRight },
   { id: "issues", label: "مشکلات سئو", icon: AlertCircle },
   { id: "settings", label: "تنظیمات حساب", icon: Settings }
 ];
 const titles: Record<Tab, string> = {
   overview: "نمای کلی", sites: "وب‌سایت‌های من", pages: "تحلیل صفحات",
-  history: "تاریخچه خزش", issues: "مشکلات سئو", settings: "تنظیمات حساب"
+  history: "تاریخچه خزش", comparison: "مقایسه اجراها", issues: "مشکلات سئو", settings: "تنظیمات حساب"
 };
 function readSession(): Session | null {
   try {
@@ -73,6 +74,25 @@ function crawlRunStatusText(value: string) {
     completed_with_errors: "تکمیل با خطا",
     failed: "ناموفق"
   } as Record<string, string>)[value] ?? value;
+}
+
+function comparisonChangeText(value: string) {
+  return ({
+    new: "فقط در اجرای جدید",
+    removed: "فقط در اجرای مبنا",
+    unscored: "فاقد امتیاز در یکی از اجراها",
+    improved: "بهبود",
+    declined: "افت",
+    unchanged: "بدون تغییر"
+  } as Record<string, string>)[value] ?? "نامشخص";
+}
+function scoreDeltaText(value: number | null) {
+  if (value == null) return "—";
+  const sign = value > 0 ? "+" : "";
+  return sign + new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 }).format(value);
+}
+function scoreDeltaClass(value: number | null) {
+  return value == null || value === 0 ? "neutral" : value > 0 ? "positive" : "negative";
 }
 function severityText(value: string | number) {
   return ({ "0": "اطلاعاتی", "1": "کم", "2": "متوسط", "3": "زیاد", "4": "بحرانی", info: "اطلاعاتی", low: "کم", medium: "متوسط", high: "زیاد", critical: "بحرانی" } as Record<string, string>)[String(value).toLowerCase()] ?? "بررسی";
@@ -157,6 +177,11 @@ export default function App() {
   const [runTotalCount, setRunTotalCount] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState("");
   const [busyRuns, setBusyRuns] = useState(false);
+  const [comparisonFromRunId, setComparisonFromRunId] = useState("");
+  const [comparisonToRunId, setComparisonToRunId] = useState("");
+  const [comparisonPage, setComparisonPage] = useState(1);
+  const [comparisonResult, setComparisonResult] = useState<CrawlRunComparison | null>(null);
+  const [busyComparison, setBusyComparison] = useState(false);
   const [siteId, setSiteId] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
   const [pageResult, setPageResult] = useState<Awaited<ReturnType<typeof listPages>> | null>(null);
@@ -229,11 +254,22 @@ export default function App() {
   }, [session?.accessToken, session?.activeTenantId, refresh]);
 
   useEffect(() => {
+    setComparisonFromRunId("");
+    setComparisonToRunId("");
+    setComparisonResult(null);
+    setComparisonPage(1);
+  }, [siteId, session?.activeTenantId]);
+
+  useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) {
       setRuns([]);
       setRunTotalPages(0);
       setRunTotalCount(0);
       setSelectedRunId("");
+      setComparisonFromRunId("");
+      setComparisonToRunId("");
+      setComparisonResult(null);
+      setComparisonPage(1);
       setPageResult(null);
       return;
     }
@@ -246,6 +282,12 @@ export default function App() {
       setRunTotalCount(result.totalCount);
       setSelectedRunId((old) =>
         result.items.some((run) => run.id === old) ? old : (result.items[0]?.id ?? "")
+      );
+      setComparisonToRunId((old) =>
+        result.items.some((run) => run.id === old) ? old : (result.items[0]?.id ?? "")
+      );
+      setComparisonFromRunId((old) =>
+        result.items.some((run) => run.id === old) ? old : (result.items[1]?.id ?? "")
       );
     }).catch((err) => {
       if (live) {
@@ -268,6 +310,44 @@ export default function App() {
       .finally(() => { if (live) setBusyPages(false); });
     return () => { live = false; };
   }, [session?.accessToken, session?.activeTenantId, siteId, selectedRunId, pageNumber, refresh]);
+
+  useEffect(() => {
+    if (
+      tab !== "comparison" ||
+      !session?.accessToken ||
+      !session.activeTenantId ||
+      !siteId ||
+      !comparisonFromRunId ||
+      !comparisonToRunId ||
+      comparisonFromRunId === comparisonToRunId ||
+      !runs.some((run) => run.id === comparisonFromRunId) ||
+      !runs.some((run) => run.id === comparisonToRunId)
+    ) {
+      setComparisonResult(null);
+      setBusyComparison(false);
+      return;
+    }
+
+    let live = true;
+    setBusyComparison(true);
+    compareCrawlRuns(
+      session, siteId, comparisonFromRunId, comparisonToRunId, comparisonPage
+    ).then((result) => {
+      if (live) setComparisonResult(result);
+    }).catch((err) => {
+      if (live) {
+        setComparisonResult(null);
+        setToast(err instanceof Error ? err.message : "مقایسه اجراهای خزش ناموفق بود.");
+      }
+    }).finally(() => {
+      if (live) setBusyComparison(false);
+    });
+
+    return () => { live = false; };
+  }, [
+    tab, session?.accessToken, session?.activeTenantId, siteId,
+    comparisonFromRunId, comparisonToRunId, comparisonPage, runs, refresh
+  ]);
 
   useEffect(() => {
     if (!toast) return;
@@ -395,6 +475,124 @@ export default function App() {
                 </div>
               </> : <Empty title="هنوز اجرایی ثبت نشده است" description="با شروع خزش، هر اجرا و نتایج آن در این بخش نگهداری می‌شود." />}
           </section>
+        </>}
+
+        {tab === "comparison" && <>
+          <section className="section-heading">
+            <div>
+              <span className="kicker">تحلیل روند</span>
+              <h2>مقایسه اجراهای خزش</h2>
+              <p>تغییر امتیاز و وضعیت صفحات را بین دو اجرای مستقل بررسی کنید.</p>
+            </div>
+            <div className="toolbar">
+              <select value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}>
+                <option value="">انتخاب وب‌سایت</option>
+                {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+              </select>
+              <button className="secondary" onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={14} /> به‌روزرسانی</button>
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <div><h3>انتخاب اجراها</h3><p>اجرای مبنا را با اجرای مورد مقایسه انتخاب کنید.</p></div>
+            </div>
+            {!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مقایسه، یک سایت دارای حداقل دو اجرای خزش انتخاب کنید." /> :
+              busyRuns ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت تاریخچه...</div> :
+              runs.length < 2 ? <Empty title="برای مقایسه، دو اجرا لازم است" description="پس از ثبت و تکمیل اجرای بعدی خزش، امکان مقایسه نتایج فراهم می‌شود." /> :
+              <div className="comparison-selectors">
+                <label>اجرای مبنا
+                  <select value={comparisonFromRunId} onChange={(e) => { setComparisonFromRunId(e.target.value); setComparisonPage(1); }}>
+                    {runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}
+                  </select>
+                </label>
+                <ArrowLeftRight className="comparison-direction" size={20} />
+                <label>اجرای مورد مقایسه
+                  <select value={comparisonToRunId} onChange={(e) => { setComparisonToRunId(e.target.value); setComparisonPage(1); }}>
+                    {runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}
+                  </select>
+                </label>
+              </div>}
+            {comparisonFromRunId && comparisonFromRunId === comparisonToRunId && runs.length > 1 &&
+              <div className="notice"><AlertCircle size={15} /> برای مقایسه باید دو اجرای متفاوت انتخاب کنید.</div>}
+          </section>
+
+          {siteId && runs.length >= 2 && comparisonFromRunId !== comparisonToRunId && (
+            busyComparison ? <section className="panel loading"><RefreshCw className="spin" /> در حال محاسبه تفاوت اجراها...</section> :
+            comparisonResult ? <>
+              <section className="comparison-metrics">
+                <article className="comparison-card">
+                  <span>میانگین امتیاز مبنا</span>
+                  <strong>{scoreText(comparisonResult.summary.fromAverageSeoScore)}</strong>
+                  <small>{dateText(runs.find((run) => run.id === comparisonFromRunId)?.createdAt)}</small>
+                </article>
+                <article className="comparison-card">
+                  <span>میانگین امتیاز اجرای جدید</span>
+                  <strong>{scoreText(comparisonResult.summary.toAverageSeoScore)}</strong>
+                  <small>{dateText(runs.find((run) => run.id === comparisonToRunId)?.createdAt)}</small>
+                </article>
+                <article className="comparison-card">
+                  <span>تغییر میانگین امتیاز</span>
+                  <strong className={scoreDeltaClass(comparisonResult.summary.averageSeoScoreDelta)}>{scoreDeltaText(comparisonResult.summary.averageSeoScoreDelta)}</strong>
+                  <small>اختلاف امتیاز از ۱۰۰</small>
+                </article>
+                <article className="comparison-card">
+                  <span>تغییر پوشش ارزیابی</span>
+                  <strong className={scoreDeltaClass(
+                    comparisonResult.summary.fromAverageCoveragePercent == null || comparisonResult.summary.toAverageCoveragePercent == null
+                      ? null
+                      : comparisonResult.summary.toAverageCoveragePercent - comparisonResult.summary.fromAverageCoveragePercent
+                  )}>
+                    {comparisonResult.summary.fromAverageCoveragePercent == null || comparisonResult.summary.toAverageCoveragePercent == null
+                      ? "—"
+                      : scoreDeltaText(comparisonResult.summary.toAverageCoveragePercent - comparisonResult.summary.fromAverageCoveragePercent) + "٪"}
+                  </strong>
+                  <small>اختلاف میانگین پوشش ارزیابی</small>
+                </article>
+              </section>
+
+              <section className="comparison-stats">
+                {[
+                  { label: "صفحات مشترک", value: comparisonResult.summary.matchedPages, kind: "neutral" },
+                  { label: "بهبود یافته", value: comparisonResult.summary.improvedPages, kind: "positive" },
+                  { label: "افت امتیاز", value: comparisonResult.summary.declinedPages, kind: "negative" },
+                  { label: "بدون تغییر", value: comparisonResult.summary.unchangedPages, kind: "neutral" },
+                  { label: "فقط در اجرای جدید", value: comparisonResult.summary.newPages, kind: "positive" },
+                  { label: "فقط در اجرای مبنا", value: comparisonResult.summary.removedPages, kind: "negative" },
+                  { label: "فاقد امتیاز مقایسه‌پذیر", value: comparisonResult.summary.unscoredPages, kind: "neutral" }
+                ].map((item) => <div className="comparison-stat" key={item.label}>
+                  <span>{item.label}</span><b className={item.kind}>{item.value.toLocaleString("fa-IR")}</b>
+                </div>)}
+              </section>
+
+              <section className="panel">
+                <div className="panel-head">
+                  <div><h3>تغییرات صفحات</h3><p>{comparisonResult.totalCount.toLocaleString("fa-IR")} صفحه در مجموع دو اجرا</p></div>
+                </div>
+                {comparisonResult.items.length ? <>
+                  <div className="table-scroll">
+                    <table className="comparison-table">
+                      <thead><tr><th>صفحه</th><th>امتیاز مبنا</th><th>امتیاز جدید</th><th>تغییر امتیاز</th><th>نتیجه</th></tr></thead>
+                      <tbody>{comparisonResult.items.map((item) => <tr key={item.normalizedUrl}>
+                        <td><div className="comparison-page"><b>{item.toTitle || item.fromTitle || "بدون عنوان"}</b><small dir="ltr">{item.toUrl || item.fromUrl || item.normalizedUrl}</small></div></td>
+                        <td><Score value={item.fromSeoScore} /></td>
+                        <td><Score value={item.toSeoScore} /></td>
+                        <td><span className={"comparison-delta " + scoreDeltaClass(item.scoreDelta)}>{scoreDeltaText(item.scoreDelta)}</span></td>
+                        <td><span className={"comparison-change " + item.changeType}>{comparisonChangeText(item.changeType)}</span></td>
+                      </tr>)}</tbody>
+                    </table>
+                  </div>
+                  <div className="pagination" dir="rtl">
+                    <span>صفحه {comparisonPage.toLocaleString("fa-IR")} از {comparisonResult.totalPages.toLocaleString("fa-IR")} · {comparisonResult.totalCount.toLocaleString("fa-IR")} نتیجه</span>
+                    <div>
+                      <button className="secondary" disabled={comparisonPage <= 1 || busyComparison} onClick={() => setComparisonPage((value) => Math.max(1, value - 1))}>قبلی</button>
+                      <button className="secondary" disabled={comparisonPage >= comparisonResult.totalPages || busyComparison} onClick={() => setComparisonPage((value) => Math.min(comparisonResult.totalPages, value + 1))}>بعدی</button>
+                    </div>
+                  </div>
+                </> : <Empty title="صفحه قابل مقایسه‌ای وجود ندارد" description="برای این دو اجرا نتیجه صفحه‌ای ذخیره نشده است." />}
+              </section>
+            </> : <section className="panel"><Empty title="نتیجه مقایسه در دسترس نیست" description="اجرای دیگری را انتخاب یا دوباره تلاش کنید." /></section>
+          )}
         </>}
 
         {tab === "issues" && <>

@@ -116,6 +116,43 @@ export interface CrawlRunList {
   totalPages: number;
   items: CrawlRun[];
 }
+
+export interface CrawlRunComparisonPage {
+  normalizedUrl: string;
+  fromUrl: string | null;
+  toUrl: string | null;
+  fromTitle: string | null;
+  toTitle: string | null;
+  fromSeoScore: number | null;
+  toSeoScore: number | null;
+  scoreDelta: number | null;
+  changeType: "new" | "removed" | "unscored" | "improved" | "declined" | "unchanged" | string;
+}
+export interface CrawlRunComparisonSummary {
+  matchedPages: number;
+  improvedPages: number;
+  declinedPages: number;
+  unchangedPages: number;
+  newPages: number;
+  removedPages: number;
+  unscoredPages: number;
+  fromAverageSeoScore: number | null;
+  toAverageSeoScore: number | null;
+  averageSeoScoreDelta: number | null;
+  fromAverageCoveragePercent: number | null;
+  toAverageCoveragePercent: number | null;
+}
+export interface CrawlRunComparison {
+  siteId: string;
+  fromRunId: string;
+  toRunId: string;
+  summary: CrawlRunComparisonSummary;
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  items: CrawlRunComparisonPage[];
+}
 export interface PageList {
   siteId: string;
   crawlRunId: string | null;

@@ -117,6 +117,35 @@ export interface CrawlRunList {
   items: CrawlRun[];
 }
 
+export interface CrawlIssueOccurrence {
+  pageResultId: string;
+  requestedUrl: string;
+  finalUrl: string;
+  title: string;
+  crawledAt: string;
+  code: string;
+  category: number;
+  severity: number;
+  message: string;
+  recommendation: string;
+  evidence: string | null;
+}
+export interface CrawlIssueSummary {
+  issueOccurrences: number;
+  distinctIssueTypes: number;
+  affectedPages: number;
+}
+export interface CrawlIssueList {
+  siteId: string;
+  crawlRunId: string | null;
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  summary: CrawlIssueSummary;
+  items: CrawlIssueOccurrence[];
+}
+
 export interface CrawlRunComparisonPage {
   normalizedUrl: string;
   fromUrl: string | null;

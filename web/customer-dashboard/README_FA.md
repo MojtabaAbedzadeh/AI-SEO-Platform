@@ -7,7 +7,7 @@
 - نمایش سایت‌های ثبت‌شده و افزودن سایت WordPress
 - ثبت درخواست خزش
 - نمایش صفحات ذخیره‌شده، امتیاز سئو و پوشش ارزیابی
-- نمایش مشکلاتی که موتور امتیازدهی برگردانده است
+- نمایش فهرست سراسری مشکلات هر اجرای خزش، مستقل از صفحه‌بندی صفحات، همراه با فیلتر شدت و دسته و جست‌وجو
 - مشاهده تاریخچه مستقل اجراهای Crawl و وضعیت صفحات هر اجرا
 - مشاهده جزئیات صفحه و تنظیمات حساب
 
@@ -27,7 +27,7 @@
 - POST /api/v1/sites
 - POST /api/v1/sites/{siteId}/crawl
 - GET /api/v1/sites/{siteId}/crawls
-- GET /api/v1/sites/{siteId}/pages?crawlRunId={crawlRunId}
+- GET /api/v1/sites/{siteId}/pages?crawlRunId={crawlRunId}\n- GET /api/v1/sites/{siteId}/issues?crawlRunId={crawlRunId}
 - GET /api/v1/sites/{siteId}/pages/{pageResultId}
 
 در درخواست‌های Tenant، هدرهای Authorization: Bearer و X-Tenant-ID ارسال می‌شوند.

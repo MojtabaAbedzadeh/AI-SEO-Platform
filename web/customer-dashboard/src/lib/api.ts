@@ -1,4 +1,4 @@
-import type { CrawlRunComparison, CrawlRunList, PageDetail, PageList, Session, Site, Tenant, User } from "../types";
+import type { CrawlIssueList, CrawlRunComparison, CrawlRunList, PageDetail, PageList, Session, Site, Tenant, User } from "../types";
 
 const base = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 type Envelope<T> = { data: T };
@@ -121,6 +121,29 @@ export async function compareCrawlRuns(
   );
   return result.data;
 }
+export async function listCrawlIssues(
+  session: Session,
+  siteId: string,
+  crawlRunId?: string,
+  page = 1,
+  filters: { severity?: number; category?: number; search?: string } = {}
+): Promise<CrawlIssueList> {
+  const query = new URLSearchParams({
+    page: String(page),
+    pageSize: "25"
+  });
+  if (crawlRunId) query.set("crawlRunId", crawlRunId);
+  if (filters.severity != null) query.set("severity", String(filters.severity));
+  if (filters.category != null) query.set("category", String(filters.category));
+  if (filters.search?.trim()) query.set("search", filters.search.trim());
+
+  const result = await request<Envelope<CrawlIssueList>>(
+    "/api/v1/sites/" + encodeURIComponent(siteId) + "/issues?" + query.toString(),
+    { token: session.accessToken, tenantId: session.activeTenantId }
+  );
+  return result.data;
+}
+
 export async function listPages(
   session: Session,
   siteId: string,

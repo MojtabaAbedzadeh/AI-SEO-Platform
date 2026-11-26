@@ -4,8 +4,8 @@ import {
   CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
   History, Menu, Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, X, Zap
 } from "lucide-react";
-import { addSite, compareCrawlRuns, crawlSite, currentUser, listCrawlRuns, listPages, listSites, pageDetail, signIn } from "./lib/api";
-import type { CrawlRun, CrawlRunComparison, Issue, Page, PageDetail, Session, Site } from "./types";
+import { addSite, compareCrawlRuns, crawlSite, currentUser, listCrawlIssues, listCrawlRuns, listPages, listSites, pageDetail, signIn } from "./lib/api";
+import type { CrawlIssueList, CrawlRun, CrawlRunComparison, Issue, Page, PageDetail, Session, Site } from "./types";
 
 type Tab = "overview" | "sites" | "pages" | "history" | "comparison" | "issues" | "settings";
 const STORAGE_KEY = "aiseo.customer.session";
@@ -191,6 +191,12 @@ export default function App() {
   const [comparisonPage, setComparisonPage] = useState(1);
   const [comparisonResult, setComparisonResult] = useState<CrawlRunComparison | null>(null);
   const [busyComparison, setBusyComparison] = useState(false);
+  const [issuePage, setIssuePage] = useState(1);
+  const [issueSearch, setIssueSearch] = useState("");
+  const [issueSeverity, setIssueSeverity] = useState("");
+  const [issueCategory, setIssueCategory] = useState("");
+  const [issueResult, setIssueResult] = useState<CrawlIssueList | null>(null);
+  const [busyIssues, setBusyIssues] = useState(false);
   const [siteId, setSiteId] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
   const [pageResult, setPageResult] = useState<Awaited<ReturnType<typeof listPages>> | null>(null);
@@ -267,7 +273,17 @@ export default function App() {
     setComparisonToRunId("");
     setComparisonResult(null);
     setComparisonPage(1);
+    setIssuePage(1);
+    setIssueSearch("");
+    setIssueSeverity("");
+    setIssueCategory("");
+    setIssueResult(null);
   }, [siteId, session?.activeTenantId]);
+
+  useEffect(() => {
+    setIssuePage(1);
+    setIssueResult(null);
+  }, [selectedRunId]);
 
   useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) {
@@ -319,6 +335,49 @@ export default function App() {
       .finally(() => { if (live) setBusyPages(false); });
     return () => { live = false; };
   }, [session?.accessToken, session?.activeTenantId, siteId, selectedRunId, pageNumber, refresh]);
+
+  useEffect(() => {
+    if (tab !== "issues") return;
+    if (!session?.accessToken || !session.activeTenantId || !siteId) {
+      setIssueResult(null);
+      setBusyIssues(false);
+      return;
+    }
+
+    let live = true;
+    setBusyIssues(true);
+    const currentSession = session;
+    const timer = window.setTimeout(() => {
+      listCrawlIssues(
+        currentSession,
+        siteId,
+        selectedRunId || undefined,
+        issuePage,
+        {
+          severity: issueSeverity === "" ? undefined : Number(issueSeverity),
+          category: issueCategory === "" ? undefined : Number(issueCategory),
+          search: issueSearch
+        }
+      ).then((result) => {
+        if (live) setIssueResult(result);
+      }).catch((err) => {
+        if (live) {
+          setIssueResult(null);
+          setToast(err instanceof Error ? err.message : "دریافت فهرست مشکلات سئو ناموفق بود.");
+        }
+      }).finally(() => {
+        if (live) setBusyIssues(false);
+      });
+    }, 250);
+
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    tab, session?.accessToken, session?.activeTenantId, siteId, selectedRunId,
+    issuePage, issueSeverity, issueCategory, issueSearch, refresh
+  ]);
 
   useEffect(() => {
     if (
@@ -400,7 +459,7 @@ export default function App() {
       <span className="side-caption">فضای کاری</span>
       <div className="workspace"><div className="workspace-avatar">{tenant?.name.slice(0, 1) ?? "A"}</div><div><b>{tenant?.name ?? "فضای کاری"}</b><small>حساب مشتری</small></div><select className="tenant-switch" aria-label="انتخاب فضای کاری" value={session.activeTenantId} onChange={(event) => { setSiteId(""); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); setPageResult(null); setAuth({ ...session, activeTenantId: event.target.value }); }}>{session.tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       <span className="side-caption nav-label">منوی اصلی</span>
-      <nav>{tabs.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (tab === item.id ? "active" : "")} onClick={() => { setTab(item.id); setMobileMenu(false); }}><Icon size={18} /><span>{item.label}</span>{item.id === "issues" && issues.length > 0 && <small>{issues.length.toLocaleString("fa-IR")}</small>}</button>; })}</nav>
+      <nav>{tabs.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (tab === item.id ? "active" : "")} onClick={() => { setTab(item.id); setMobileMenu(false); }}><Icon size={18} /><span>{item.label}</span></button>; })}</nav>
       <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18} /><b>نیاز به راهنمایی دارید؟</b><p>برای راهنمایی درباره گزارش‌ها با پشتیبانی در ارتباط باشید.</p><small className="support-soon">بخش پشتیبانی به‌زودی فعال می‌شود</small></div><button className="profile" onClick={logout}><span>{session.user.displayName.slice(0, 1)}</span><div><b>{session.user.displayName}</b><small>{session.user.email}</small></div><LogOut size={16} /></button></div>
     </aside>
 
@@ -638,52 +697,89 @@ export default function App() {
         {tab === "issues" && <>
           <section className="section-heading">
             <div>
-              <span className="kicker">اولویت‌بندی اصلاحات</span>
-              <h2>مشکلات قابل اقدام</h2>
-              <p>مواردی که بر اساس شدت نیازمند اصلاح یا بررسی هستند. نکات صرفاً اطلاعاتی جداگانه نمایش داده می‌شوند.</p>
+              <span className="kicker">فهرست سراسری مشکلات</span>
+              <h2>مشکلات و گزارش‌های سئو</h2>
+              <p>{selectedRun ? "نتایج اجرای " + dateText(selectedRun.createdAt) : "مشکلات اجرای انتخاب‌شده را در تمام صفحات سایت بررسی کنید."} · مستقل از صفحه‌بندی فهرست صفحات</p>
             </div>
-            <span className="count">{issues.length.toLocaleString("fa-IR")} مورد قابل اقدام</span>
+            <div className="toolbar">
+              <select aria-label="انتخاب وب‌سایت" value={siteId} onChange={(event) => { setSiteId(event.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); setIssuePage(1); }}>
+                <option value="">انتخاب وب‌سایت</option>
+                {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+              </select>
+              <select aria-label="انتخاب اجرای خزش" value={selectedRunId} onChange={(event) => { setSelectedRunId(event.target.value); setIssuePage(1); }} disabled={!runs.length}>
+                <option value="">آخرین اجرا</option>
+                {runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}
+              </select>
+              <button className="secondary" onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={14} /> به‌روزرسانی</button>
+            </div>
           </section>
+          <div className="issue-filters" dir="rtl">
+            <input
+              type="search"
+              aria-label="جست‌وجوی مشکلات"
+              placeholder="جست‌وجو در کد، توضیحات، پیشنهاد یا نشانی صفحه"
+              value={issueSearch}
+              onChange={(event) => { setIssueSearch(event.target.value); setIssuePage(1); }}
+            />
+            <select aria-label="فیلتر شدت مشکل" value={issueSeverity} onChange={(event) => { setIssueSeverity(event.target.value); setIssuePage(1); }}>
+              <option value="">همه شدت‌ها</option>
+              <option value="4">بحرانی</option>
+              <option value="3">زیاد</option>
+              <option value="2">متوسط</option>
+              <option value="1">کم</option>
+              <option value="0">اطلاعاتی</option>
+            </select>
+            <select aria-label="فیلتر دسته مشکل" value={issueCategory} onChange={(event) => { setIssueCategory(event.target.value); setIssuePage(1); }}>
+              <option value="">همه دسته‌ها</option>
+              <option value="0">فنی</option>
+              <option value="1">متادیتا</option>
+              <option value="2">کیفیت محتوا</option>
+              <option value="3">سرفصل‌ها</option>
+              <option value="4">تصاویر</option>
+              <option value="5">لینک‌ها</option>
+            </select>
+          </div>
+          <div className="issue-summary">
+            <div><span>رخدادهای مشکل</span><b>{(issueResult?.summary.issueOccurrences ?? 0).toLocaleString("fa-IR")}</b></div>
+            <div><span>انواع مشکل</span><b>{(issueResult?.summary.distinctIssueTypes ?? 0).toLocaleString("fa-IR")}</b></div>
+            <div><span>صفحات درگیر</span><b>{(issueResult?.summary.affectedPages ?? 0).toLocaleString("fa-IR")}</b></div>
+          </div>
           <section className="panel">
-            {busyPages ? <div className="loading">در حال دریافت مشکلات...</div> : issues.length ? issues.map((issue, index) => <article className="issue" key={String(issue.code) + index}>
-              <span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={17} /></span>
-              <div>
-                <div className="issue-title">
-                  <b>{issue.message}</b>
-                  <i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i>
-                </div>
-                <p>{issue.recommendation}</p>
-                <small>دسته: {categoryText(issue.category)}</small>
-                <small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>
-                {issue.evidence && <small>شواهد: {issue.evidence}</small>}
-              </div>
-            </article>) : <Empty title="مشکل قابل اقدامی برای نمایش وجود ندارد" description="پس از تحلیل صفحات، موارد نیازمند اصلاح در این بخش نمایش داده می‌شوند." />}
-          </section>
-          {!busyPages && diagnostics.length > 0 && <section className="panel">
             <div className="panel-head">
-              <div>
-                <h3>گزارش‌های اطلاعاتی و محدودیت‌های ارزیابی</h3>
-                <p>این موارد به‌تنهایی خطای قابل اصلاح نیستند و امتیاز سئو را کاهش نمی‌دهند.</p>
-              </div>
-              <span className="count">{diagnostics.length.toLocaleString("fa-IR")} مورد اطلاعاتی</span>
+              <div><h3>رخدادهای ثبت‌شده</h3><p>{(issueResult?.totalCount ?? 0).toLocaleString("fa-IR")} نتیجه برای اجرای انتخاب‌شده</p></div>
+              {(issueSearch || issueSeverity || issueCategory) && <button className="link-button" onClick={() => { setIssueSearch(""); setIssueSeverity(""); setIssueCategory(""); setIssuePage(1); }}>پاک‌کردن فیلترها</button>}
             </div>
-            {diagnostics.map((issue, index) => <article className="issue" key={String(issue.code) + index}>
-              <span className="issue-icon info"><CircleHelp size={17} /></span>
-              <div>
-                <div className="issue-title">
-                  <b>{issue.message}</b>
-                  <i className="info">اطلاعاتی</i>
+            {!siteId ? <Empty title="ابتدا یک وب‌سایت انتخاب کنید" description="برای مشاهده مشکلات، یک وب‌سایت را از فهرست بالا انتخاب کنید." /> :
+              busyIssues ? <div className="loading"><RefreshCw className="spin" /> در حال دریافت فهرست مشکلات...</div> :
+              issueResult?.items.length ? <>
+                {issueResult.items.map((issue) => <article className="issue" key={issue.pageResultId + ":" + issue.code}>
+                  <span className={"issue-icon " + severityClass(issue.severity)}><AlertCircle size={17} /></span>
+                  <div>
+                    <div className="issue-title">
+                      <b>{issue.message}</b>
+                      <i className={severityClass(issue.severity)}>{severityText(issue.severity)}</i>
+                    </div>
+                    <p>{issue.recommendation}</p>
+                    <small>کد: {issue.code} · دسته: {categoryText(issue.category)} · تاریخ خزش: {dateText(issue.crawledAt)}</small>
+                    <button className="page-link issue-page-link" onClick={() => openPage(issue.pageResultId)}>
+                      <b>{issue.title || "بدون عنوان"}</b>
+                      <small dir="ltr">{issue.finalUrl || issue.requestedUrl}</small>
+                    </button>
+                    {issue.evidence && <small>شواهد: {issue.evidence}</small>}
+                  </div>
+                </article>)}
+                <div className="pagination" dir="rtl">
+                  <span>صفحه {issuePage.toLocaleString("fa-IR")} از {(issueResult.totalPages || 1).toLocaleString("fa-IR")} · {issueResult.totalCount.toLocaleString("fa-IR")} رخداد</span>
+                  <div>
+                    <button className="secondary" disabled={issuePage <= 1 || busyIssues} onClick={() => setIssuePage((value) => Math.max(1, value - 1))}>قبلی</button>
+                    <button className="secondary" disabled={issuePage >= issueResult.totalPages || busyIssues} onClick={() => setIssuePage((value) => Math.min(issueResult.totalPages, value + 1))}>بعدی</button>
+                  </div>
                 </div>
-                <p>{issue.recommendation}</p>
-                <small>دسته: {categoryText(issue.category)}</small>
-                <small>صفحه: {(issue as Issue & { pageTitle?: string }).pageTitle}</small>
-                {issue.evidence && <small>شواهد: {issue.evidence}</small>}
-              </div>
-            </article>)}
-          </section>}
+              </> : <Empty title="مشکلی با این فیلترها پیدا نشد" description="فیلتر شدت، دسته یا عبارت جست‌وجو را تغییر دهید. اگر اجرای خزش هنوز نتیجه‌ای ندارد، ابتدا یک خزش جدید اجرا کنید." />}
+          </section>
           <p className="disclaimer">
             <CircleHelp size={14} />
-            تعداد مشکلات قابل اقدام فقط موارد دارای شدت کم تا بحرانی را می‌شمارد. گزارش‌های اطلاعاتی جداگانه نمایش داده می‌شوند و در امتیاز سئو دخالت ندارند.
+            فهرست مشکلات از تمام نتایج ذخیره‌شده اجرای انتخاب‌شده ساخته می‌شود. گزارش‌های اطلاعاتی نیز در کنار موارد قابل اقدام قابل مشاهده و فیلتر هستند.
           </p>
         </>}
         {tab === "settings" && <><section className="section-heading"><div><span className="kicker">حساب کاربری</span><h2>تنظیمات فضای کاری</h2><p>اطلاعات حساب و فضای کاری فعال را مشاهده کنید.</p></div></section><div className="settings-grid"><section className="panel"><div className="panel-head"><div><h3>اطلاعات حساب</h3><p>مشخصات کاربر واردشده</p></div><ShieldCheck size={20} /></div><div className="setting"><span>نام نمایشی</span><b>{session.user.displayName}</b></div><div className="setting"><span>ایمیل</span><b dir="ltr">{session.user.email}</b></div><div className="setting"><span>شناسه کاربر</span><code dir="ltr">{session.user.id}</code></div></section><section className="panel"><div className="panel-head"><div><h3>فضای کاری فعال</h3><p>محدوده دسترسی فعلی</p></div><Globe2 size={20} /></div><div className="setting"><span>نام فضای کاری</span><b>{tenant?.name ?? "—"}</b></div><div className="setting"><span>نقش کاربر</span><b>{tenant?.role ?? "—"}</b></div><div className="setting"><span>تعداد فضاهای کاری</span><b>{session.tenants.length.toLocaleString("fa-IR")}</b></div></section></div><section className="panel logout-panel"><div><b>خروج از حساب</b><p>برای پایان‌دادن به نشست فعلی از حساب کاربری خارج شوید.</p></div><button className="danger" onClick={logout}><LogOut size={15} /> خروج از حساب</button></section><p className="disclaimer"><ShieldCheck size={14} /> توکن در این نسخه در localStorage نگهداری می‌شود. پیش از عرضه عمومی باید سیاست نشست و Refresh Token تکمیل شود.</p></>}

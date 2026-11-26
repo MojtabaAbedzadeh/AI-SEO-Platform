@@ -30,3 +30,13 @@
 
 .issue-comparison-table td{vertical-align:middle}.issue-comparison-table th:first-child{min-width:270px}.issue-comparison-table th:nth-child(2){min-width:75px}.issue-comparison-table th:nth-child(3),.issue-comparison-table th:nth-child(4){min-width:90px}.issue-comparison-table th:nth-child(5){min-width:150px}.issue-severity{display:inline-flex;align-items:center;padding:5px 8px;border-radius:20px;font-size:9px;white-space:nowrap;background:#f1f3f6;color:#788395}.issue-severity.critical{background:#fff0f0;color:#bd3544}.issue-severity.high{background:#fff0f0;color:#bd4d58}.issue-severity.medium{background:#fff6e8;color:#a87529}.issue-severity.low{background:#eef1ff;color:#5368d8}.issue-severity.info{background:#f1f3f6;color:#788395}.issue-occurrence-delta{display:flex;align-items:center;gap:10px;font-size:10px;font-weight:700;direction:ltr}.issue-occurrence-delta .positive{color:#27875b}.issue-occurrence-delta .negative{color:#c34e57}
 @media(max-width:620px){.issue-comparison-table th:first-child{min-width:220px}.issue-occurrence-delta{gap:7px}}
+
+.issue-filters{display:grid;grid-template-columns:minmax(220px,1fr) minmax(145px,190px) minmax(145px,190px);gap:9px;margin:0 0 14px}
+.issue-filters input,.issue-filters select{width:100%;min-width:0;border:1px solid #e5e9f1;border-radius:8px;background:#fff;color:#3e4b61;padding:10px 12px;font-size:10px;outline:none}
+.issue-filters input:focus,.issue-filters select:focus{border-color:#8d9cff;box-shadow:0 0 0 3px #536df318}
+.issue-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:15px}
+.issue-summary>div{display:flex;flex-direction:column;gap:5px;background:#fff;border:1px solid #edf0f5;border-radius:11px;padding:13px 15px;box-shadow:var(--shadow)}
+.issue-summary span{font-size:9px;color:#8f9aab}
+.issue-summary b{font-size:20px;color:#354158}
+.issue-page-link{margin-top:8px;max-width:min(100%,520px)}
+@media(max-width:620px){.issue-filters{grid-template-columns:1fr}.issue-summary{grid-template-columns:1fr}.issue-summary>div{padding:10px 12px}.issue-summary b{font-size:18px}}

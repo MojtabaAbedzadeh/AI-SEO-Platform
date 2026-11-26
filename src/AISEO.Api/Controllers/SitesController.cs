@@ -4,6 +4,7 @@ using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace AISEO.Api.Controllers;
@@ -111,48 +112,111 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
             });
         }
 
-        var normalizedUrl = NormalizeCrawlUrl(startUri);
-        var existing = await db.CrawlQueueEntries
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x =>
-                x.SiteId == site.Id &&
-                x.NormalizedUrl == normalizedUrl &&
-                (x.Status == "pending" || x.Status == "leased"), ct);
+        var existingRun = await db.CrawlRuns.AsNoTracking()
+            .Where(run =>
+                run.SiteId == site.Id &&
+                (run.Status == "queued" || run.Status == "running"))
+            .OrderByDescending(run => run.CreatedAt)
+            .FirstOrDefaultAsync(ct);
 
-        if (existing is not null)
+        if (existingRun is not null)
         {
+            var activeEntry = await db.CrawlQueueEntries.AsNoTracking()
+                .Where(entry =>
+                    entry.SiteId == site.Id &&
+                    entry.CrawlRunId == existingRun.Id &&
+                    (entry.Status == "pending" || entry.Status == "leased"))
+                .OrderBy(entry => entry.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
             return Accepted(new
             {
                 data = new
                 {
-                    crawlQueueEntryId = existing.Id,
-                    status = existing.Status,
+                    crawlRunId = existingRun.Id,
+                    crawlQueueEntryId = activeEntry?.Id,
+                    status = existingRun.Status,
                     duplicate = true
                 }
             });
         }
 
+        var tenantId = tenantContext.TenantId
+            ?? throw new InvalidOperationException("Tenant context is missing.");
+
+        var run = new CrawlRun
+        {
+            TenantId = tenantId,
+            SiteId = site.Id,
+            Status = "queued",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
         var entry = new CrawlQueueEntry
         {
-            TenantId = tenantContext.TenantId
-                ?? throw new InvalidOperationException("Tenant context is missing."),
+            TenantId = tenantId,
             SiteId = site.Id,
+            CrawlRunId = run.Id,
             Url = startUri.AbsoluteUri,
-            NormalizedUrl = normalizedUrl,
+            NormalizedUrl = NormalizeCrawlUrl(startUri),
             Depth = 0,
             Status = "pending",
             AvailableAt = DateTimeOffset.UtcNow
         };
 
+        db.CrawlRuns.Add(run);
         db.CrawlQueueEntries.Add(entry);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is SqlException sqlException &&
+            (sqlException.Number is 2601 or 2627) &&
+            sqlException.Message.Contains(
+                "UX_crawl_runs_one_active_per_site",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            // The filtered unique index is the final guard against concurrent
+            // crawl requests for the same site. Return the winning run instead
+            // of creating duplicate active executions.
+            var concurrentRun = await db.CrawlRuns.AsNoTracking()
+                .Where(existing =>
+                    existing.SiteId == site.Id &&
+                    (existing.Status == "queued" || existing.Status == "running"))
+                .OrderByDescending(existing => existing.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
+            if (concurrentRun is null)
+                throw;
+
+            var concurrentEntry = await db.CrawlQueueEntries.AsNoTracking()
+                .Where(queue =>
+                    queue.SiteId == site.Id &&
+                    queue.CrawlRunId == concurrentRun.Id &&
+                    (queue.Status == "pending" || queue.Status == "leased"))
+                .OrderBy(queue => queue.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
+            return Accepted(new
+            {
+                data = new
+                {
+                    crawlRunId = concurrentRun.Id,
+                    crawlQueueEntryId = concurrentEntry?.Id,
+                    status = concurrentRun.Status,
+                    duplicate = true
+                }
+            });
+        }
 
         return Accepted(new
         {
             data = new
             {
+                crawlRunId = run.Id,
                 crawlQueueEntryId = entry.Id,
-                status = entry.Status,
+                status = run.Status,
                 duplicate = false
             }
         });

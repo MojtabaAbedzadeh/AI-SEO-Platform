@@ -22,6 +22,60 @@ namespace AISEO.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("AISEO.Domain.Entities.CrawlRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("completed_at");
+
+                    b.Property<Guid>("SiteId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("site_id");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("TenantId", "SiteId", "Id")
+                        .HasName("AK_crawl_runs_tenant_site_id");
+
+                    b.HasIndex("TenantId", "SiteId")
+                        .IsUnique()
+                        .HasFilter("[status] IN (N'queued', N'running')")
+                        .HasDatabaseName("UX_crawl_runs_one_active_per_site");
+
+                    b.HasIndex("TenantId", "SiteId", "CreatedAt")
+                        .HasDatabaseName("IX_crawl_runs_tenant_site_created_at");
+
+                    b.HasIndex("TenantId", "Status", "CreatedAt")
+                        .HasDatabaseName("IX_crawl_runs_tenant_status_created_at");
+
+                    b.ToTable("crawl_runs", t => t.HasCheckConstraint(
+                        "CK_crawl_runs_status",
+                        "[status] IN (N'queued', N'running', N'completed', N'completed_with_errors', N'failed')"));
+                });
+
             modelBuilder.Entity("AISEO.Domain.Entities.CrawlQueueEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -79,6 +133,11 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(2048)")
                         .HasColumnName("normalized_url");
 
+                    b.Property<Guid>("CrawlRunId")
+                        .IsRequired()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("crawl_run_id");
+
                     b.Property<Guid>("SiteId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("site_id");
@@ -105,14 +164,18 @@ namespace AISEO.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SiteId", "NormalizedUrl")
+                    b.HasIndex("SiteId", "CrawlRunId", "NormalizedUrl")
                         .IsUnique()
-                        .HasDatabaseName("UX_crawl_queue_site_url");
+                        .HasDatabaseName("UX_crawl_queue_site_run_url");
+
+                    b.HasIndex("TenantId", "SiteId", "CrawlRunId")
+                        .HasDatabaseName("IX_crawl_queue_tenant_site_crawl_run");
+
+                    b.HasIndex("TenantId", "CrawlRunId", "Status")
+                        .HasDatabaseName("IX_crawl_queue_tenant_run_status");
 
                     b.HasIndex("Status", "LeaseExpiresAt")
                         .HasDatabaseName("IX_crawl_queue_expired_lease");
-
-                    b.HasIndex("TenantId", "SiteId");
 
                     b.HasIndex("TenantId", "Status", "AvailableAt")
                         .HasDatabaseName("IX_crawl_queue_claim");
@@ -564,12 +627,31 @@ namespace AISEO.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("AISEO.Domain.Entities.CrawlQueueEntry", b =>
                 {
+                    b.HasOne("AISEO.Domain.Entities.CrawlRun", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SiteId", "CrawlRunId")
+                        .HasPrincipalKey("TenantId", "SiteId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_crawl_queue_crawl_runs");
+
                     b.HasOne("AISEO.Domain.Entities.Site", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "SiteId")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("AISEO.Domain.Entities.CrawlRun", b =>
+                {
+                    b.HasOne("AISEO.Domain.Entities.Site", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SiteId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_crawl_runs_sites");
                 });
 
             modelBuilder.Entity("AISEO.Domain.Entities.License", b =>

@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - feature/seo-scoring-persistence
+      - feature/customer-dashboard-foundation
       - main
   push:
     branches:
       - feature/customer-dashboard-foundation
+      - feature/crawl-history
 
 permissions:
   contents: read

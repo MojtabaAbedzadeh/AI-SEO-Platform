@@ -72,7 +72,7 @@ dotnet ef database update --project .\\src\\AISEO.Infrastructure\\AISEO.Infrastr
 پس از ایجاد جدول‌های dbo.sites و dbo.licenses، اسکریپت زیر را با حساب مدیر دیتابیس اجرا کنید:
 `database/sqlserver/002_tenant_row_level_security.sql`
 
-برنامه باید با یک Login/Database User عادی اجرا شود؛ نه sysadmin و نه db_owner. اسکریپت RLS فعلاً فقط جدول‌های sites و licenses را پوشش می‌دهد. برای هر جدول tenant-owned جدید باید predicate اضافه شود.
+برنامه باید با یک Login/Database User عادی اجرا شود؛ نه sysadmin و نه db_owner. اسکریپت پایه RLS جدول‌های sites و licenses را پوشش می‌دهد. Migrationهای بعدی Predicateها را برای crawl_queue، crawl_page_results، پنج جدول normalized و crawl_runs اضافه کرده‌اند. در وضعیت فعلی ۱۰ جدول tenant-owned با ۵۰ predicate محافظت می‌شوند. هر جدول tenant-owned جدید باید در Migration خودش RLS و Query Filter مناسب دریافت کند.
 
 Middleware:
 - ابتدا فعال بودن حساب کاربر، عضویت فعال و فعال بودن Tenant را بررسی می‌کند.
@@ -101,7 +101,7 @@ Redis نیز در Compose موجود است.
 - نسخه‌های بسته‌های Microsoft EF Core در این پروژه روی 10.0.15 هم‌تراز شده‌اند.
 - این بسته در محیط تولیدکننده Build نشده؛ پس از ادغام باید خروجی `dotnet restore`، `dotnet build` و تست اتصال به SQL Server بررسی شود.
 - Migration PostgreSQL و SQLهای PostgreSQL قبلی را روی SQL Server اجرا نکنید.
-- قبل از Production، RLS باید برای همه جداول tenant-owned تکمیل و با دو Tenant واقعی تست شود.
+- در حال حاضر RLS برای ۱۰ جدول tenant-owned با ۵۰ predicate تست Integration دارد. پیش از Production باید مجوزهای Runtime، پاک‌سازی SESSION_CONTEXT در connection pooling و مسیرهای واقعی خواندن/نوشتن نیز بررسی شوند.
 - کلید JWT نمونه را با User Secrets یا Environment Variables جایگزین کنید.
 
 
@@ -174,3 +174,21 @@ Redis نیز در Compose موجود است.
 - `Jwt:AccessTokenMinutes`: اختیاری؛ پیش‌فرض ۳۰ دقیقه.
 
 این مقادیر را فقط در User Secrets یا Environment Variables نگهداری کنید و در Git commit نکنید.
+
+
+## تاریخچه اجرای Crawl
+
+هر درخواست جدید برای خزش یک رکورد مستقل در `dbo.crawl_runs` ایجاد می‌کند. آیتم‌های صف با `crawl_run_id` به همان اجرا متصل می‌شوند؛ بنابراین اجرای بعدی نتایج اجرای قبلی را بازنویسی نمی‌کند. Migration تاریخچه، صف‌های موجود را برای هر سایت به یک اجرای مبنا نسبت می‌دهد تا داده‌های قبلی قابل مشاهده بمانند.
+
+API تاریخچه:
+- `GET /api/v1/sites/{siteId}/crawls?page=1&pageSize=20`: فهرست اجراها همراه با وضعیت، تعداد صفحات، تعداد موفق/ناموفق و میانگین امتیاز.
+- `GET /api/v1/sites/{siteId}/pages?crawlRunId={crawlRunId}`: صفحات یک اجرای مشخص. اگر `crawlRunId` ارسال نشود، آخرین اجرا انتخاب می‌شود.
+
+وضعیت‌های اجرا:
+- `queued`: در صف انتظار
+- `running`: در حال پردازش
+- `completed`: تکمیل بدون خطای نهایی
+- `completed_with_errors`: تکمیل با برخی صفحات ناموفق
+- `failed`: تمام صفحات اجرا ناموفق بوده‌اند
+
+جدول `crawl_runs` نیز مانند سایر داده‌های متعلق به Tenant با SQL Server Row-Level Security محافظت می‌شود. در migration جدید پنج predicate به سیاست جداسازی اضافه شده و تست Integration پوشش ۵۰ predicate روی ۱۰ جدول tenant-owned را بررسی می‌کند.

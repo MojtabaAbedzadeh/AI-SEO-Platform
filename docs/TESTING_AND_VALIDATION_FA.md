@@ -36,6 +36,13 @@ dotnet test src/AISEO.Infrastructure.Tests/AISEO.Infrastructure.Tests.csproj --c
 
 ## محدودیت پوشش
 
-در این مرحله فقط Query Filterهای EF Core تست واحد دارند. هنوز تست Integration با SQL Server، تست End-to-End برای API، تست تأیید ایمیل، تست Refresh Token و تست مجوزهای نقش‌ها پیاده‌سازی نشده‌اند.
+تست‌های واحد Query Filterهای EF Core و تست Integration با SQL Server برای اجرای Migrationها و بررسی RLS وجود دارند. با این حال، تست End-to-End برای API، تست تأیید ایمیل، تست Refresh Token و تست مجوزهای نقش‌ها هنوز پیاده‌سازی نشده‌اند.
 
 تا زمانی که تست‌های SQL Server و امنیتی بالا اجرا و موفق نشده‌اند، این نسخه برای داده واقعی مشتریان آماده Production محسوب نمی‌شود.
+
+
+## تاریخچه اجرای Crawl
+
+Migration `20261127090000_AddCrawlRunHistory` جدول `crawl_runs` را ایجاد می‌کند، صف‌های موجود را به اجرای مبنا متصل می‌کند و برای هر اجرای جدید شناسه مستقل می‌سازد. جدول جدید پنج predicate مربوط به FILTER و BLOCK را دریافت می‌کند.
+
+تست Integration با SQL Server اکنون ۵۰ predicate را روی ۱۰ جدول tenant-owned بررسی می‌کند؛ از جمله خواندن و جلوگیری از درج بین‌مستاجری در `crawl_runs`. تست‌های مدل نیز جداسازی Query مربوط به CrawlRun و ارتباط CrawlQueueEntry با اجرای مربوط را پوشش می‌دهند.

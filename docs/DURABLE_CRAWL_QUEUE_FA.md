@@ -1,40 +1,46 @@
-# Durable crawl queue foundation
+# Durable crawl queue and run history
 
-This change introduces the first SQL-backed crawl queue record and a tenant-scoped API operation to enqueue a site's start URL.
+The platform uses SQL Server as the durable crawl queue. Every crawl request creates an independent row in `dbo.crawl_runs`, and each queue item is linked to that run through `crawl_run_id`.
 
-## Queue record
+## Queue and run records
 
-Each row stores:
-- Tenant and site ownership.
+Each `crawl_queue` row stores:
+- Tenant, site and crawl-run ownership.
 - Original and normalized URL, discovery source and depth.
 - State, attempt count and next eligible time.
-- Lease token and expiry fields for the upcoming worker-claim implementation.
+- Lease token and expiry fields.
 - Last error and lifecycle timestamps.
 
-A unique index on (site_id, normalized_url) prevents duplicate URL records for a site. Claim and expired-lease indexes prepare efficient worker leasing.
+A unique index on `(site_id, crawl_run_id, normalized_url)` prevents duplicate URLs inside one run while allowing the same URL to be crawled again in a later run. A filtered unique index permits only one active `queued` or `running` crawl run per site.
+
+The history migration backfills existing queue rows into one baseline run per site. It does not discard the current page results. A downgrade is deliberately blocked if repeated run-scoped URLs exist, because restoring the old site-wide unique index would otherwise lose history or fail.
 
 ## API
 
 `POST /api/v1/sites/{siteId}/crawl`
 
-Requires authentication, a validated tenant and the `X-Tenant-ID` header. Returns HTTP 202 with the queue entry identifier. Repeated requests while the start URL is pending or leased return the existing entry rather than adding a duplicate.
+Requires authentication, a validated tenant and the `X-Tenant-ID` header. Returns HTTP 202 with the `crawlRunId` and root `crawlQueueEntryId`. If a run is already queued or running for the site, the existing run is returned instead of creating another active run.
 
-## Migration and security
+`GET /api/v1/sites/{siteId}/crawls`
 
-After pulling this branch, generate and inspect the EF Core migration:
+Returns run status, page counts, successful and failed counts, and average SEO score.
 
-```powershell
-dotnet ef migrations add AddDurableCrawlQueue --project src/AISEO.Infrastructure/AISEO.Infrastructure.csproj --startup-project src/AISEO.Api/AISEO.Api.csproj --context AppDbContext --output-dir Persistence/Migrations
-```
+`GET /api/v1/sites/{siteId}/pages?crawlRunId={crawlRunId}`
 
-The migration must create `dbo.crawl_queue`, its unique and claim indexes, a composite foreign key (tenant_id, site_id) to sites (tenant_id, id), and tenant-isolation RLS filter/block predicates using the existing `security.fn_tenant_access` function. Do not apply a migration that omits the RLS policy.
+Returns page results for the selected run. Without `crawlRunId`, the latest run is selected.
 
-Apply only to a disposable development database first:
+## Run lifecycle
 
-```powershell
-dotnet ef database update --project src/AISEO.Infrastructure/AISEO.Infrastructure.csproj --startup-project src/AISEO.Api/AISEO.Api.csproj --context AppDbContext
-```
+- `queued`: accepted and waiting for the worker.
+- `running`: at least one queue item is being processed or remains pending.
+- `completed`: all queue items completed successfully.
+- `completed_with_errors`: the run finished with both successful and failed pages.
+- `failed`: every page in the run ended in a terminal failure.
 
-## Scope boundary
+The worker finalizes the run in the same SQL transaction that marks the final queue item complete or failed. Retryable failures keep the run active.
 
-This is the durable enqueue foundation, not yet an end-to-end crawler. Worker leasing/claiming, retries, stale-lease recovery, robots.txt, sitemap discovery, per-host throttling and page-result persistence are the next implementation steps. The worker must establish and clear SQL SESSION_CONTEXT per tenant before it reads or updates tenant-owned queue rows.
+## Tenant isolation
+
+Both `crawl_queue` and `crawl_runs` are tenant-owned. SQL Server Row-Level Security applies filter and block predicates to both tables. EF Core query filters provide a second fail-closed layer for the mapped entities.
+
+Use only a disposable SQL Server database for migration and RLS integration tests.

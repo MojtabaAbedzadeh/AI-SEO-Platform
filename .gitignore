@@ -22,3 +22,7 @@ TestResults/
 coverage/
 
 *.bak
+
+# Node.js / frontend build artifacts
+**/node_modules/
+**/dist/

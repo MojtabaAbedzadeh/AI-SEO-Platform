@@ -578,7 +578,7 @@ export default function App() {
                 <div className="panel-head">
                   <div>
                     <h3>تغییر مشکلات سئو</h3>
-                    <p>مقایسه تعداد صفحات درگیر هر مشکل و رخدادهای جدید یا رفع‌شده</p>
+                    <p>مقایسه مشکلات در صفحاتی که در هر دو اجرا بررسی شده‌اند</p>
                   </div>
                   <span className="count">{comparisonResult.issueChanges.length.toLocaleString("fa-IR")} نوع مشکل</span>
                 </div>

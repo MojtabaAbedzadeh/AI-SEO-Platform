@@ -219,6 +219,20 @@ public sealed class RealMigrationRlsTests
                 await Assert.ThrowsAsync<SqlException>(() => crossTenantRunInsert.ExecuteNonQueryAsync());
             }
 
+            await using (var duplicateActiveRunInsert = connection.CreateCommand())
+            {
+                duplicateActiveRunInsert.CommandText = """
+                    INSERT dbo.crawl_runs
+                        (id, tenant_id, site_id, status, created_at)
+                    VALUES
+                        (@id, @tenantA, @siteA, N'running', SYSUTCDATETIME());
+                    """;
+                duplicateActiveRunInsert.Parameters.AddWithValue("@id", Guid.NewGuid());
+                duplicateActiveRunInsert.Parameters.AddWithValue("@tenantA", tenantA);
+                duplicateActiveRunInsert.Parameters.AddWithValue("@siteA", siteA);
+                await Assert.ThrowsAsync<SqlException>(() => duplicateActiveRunInsert.ExecuteNonQueryAsync());
+            }
+
             await using (var crossTenantRunUpdate = connection.CreateCommand())
             {
                 // The old row belongs to the current tenant and the new composite
@@ -302,6 +316,39 @@ public sealed class RealMigrationRlsTests
                 ownershipChange.Parameters.AddWithValue("@siteA", siteA);
                 await Assert.ThrowsAsync<SqlException>(() => ownershipChange.ExecuteNonQueryAsync());
             }
+
+            var nextRunId = Guid.NewGuid();
+            var repeatedUrlQueueId = Guid.NewGuid();
+            await using (var repeatedRunInsert = connection.CreateCommand())
+            {
+                repeatedRunInsert.CommandText = """
+                    INSERT dbo.crawl_runs
+                        (id, tenant_id, site_id, status, created_at)
+                    VALUES
+                        (@runId, @tenantA, @siteA, N'completed', SYSUTCDATETIME());
+
+                    INSERT dbo.crawl_queue
+                        (id, tenant_id, site_id, crawl_run_id, url, normalized_url,
+                         depth, status, attempt_count, available_at, created_at)
+                    VALUES
+                        (@queueId, @tenantA, @siteA, @runId,
+                         N'https://a.example/', N'https://a.example/',
+                         0, N'completed', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+                    """;
+                repeatedRunInsert.Parameters.AddWithValue("@runId", nextRunId);
+                repeatedRunInsert.Parameters.AddWithValue("@queueId", repeatedUrlQueueId);
+                repeatedRunInsert.Parameters.AddWithValue("@tenantA", tenantA);
+                repeatedRunInsert.Parameters.AddWithValue("@siteA", siteA);
+                await repeatedRunInsert.ExecuteNonQueryAsync();
+            }
+
+            Assert.Equal(2, await ScalarIntAsync(connection, """
+                SELECT COUNT(DISTINCT crawl_run_id)
+                FROM dbo.crawl_queue
+                WHERE tenant_id = @tenantA
+                  AND site_id = @siteA
+                  AND normalized_url = N'https://a.example/';
+                """.Replace("@tenantA", $"'{tenantA}'").Replace("@siteA", $"'{siteA}'")));
 
             await ClearTenantAsync(connection);
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.sites;"));

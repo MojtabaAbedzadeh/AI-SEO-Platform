@@ -226,7 +226,6 @@ public sealed class DurableCrawlWorker(
                             ("@siteId", item.SiteId, DbType.Guid),
                             ("@tenantId", tenantId, DbType.Guid));
 
-                        {
                             await ExecuteInTransactionAsync(connection, completionTransaction, """
                                 UPDATE dbo.crawl_runs
                                 SET status = CASE
@@ -267,7 +266,6 @@ public sealed class DurableCrawlWorker(
                                 ("@tenantId", tenantId, DbType.Guid),
                                 ("@crawlRunId", item.CrawlRunId, DbType.Guid),
                                 ("@siteId", item.SiteId, DbType.Guid));
-                        }
 
                         await completionTransaction.CommitAsync(cancellationToken);
                     }
@@ -754,7 +752,7 @@ public sealed class DurableCrawlWorker(
                       AND status = N'leased'
                       AND lease_token = @leaseToken;
 
-                    IF @@ROWCOUNT = 1 AND @retry = 0 AND @crawlRunId IS NOT NULL
+                    IF @@ROWCOUNT = 1 AND @retry = 0
                     BEGIN
                         UPDATE dbo.crawl_runs
                         SET status = CASE

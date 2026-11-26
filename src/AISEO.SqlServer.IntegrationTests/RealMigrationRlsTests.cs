@@ -162,6 +162,8 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue WHERE crawl_run_id IS NOT NULL;"));
             Assert.Equal("queued", await ScalarStringAsync(connection, "SELECT status FROM dbo.crawl_runs;"));
+            var runA = await ScalarGuidAsync(connection, "SELECT id FROM dbo.crawl_runs;");
+            Assert.NotNull(runA);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
             Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
             Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
@@ -215,6 +217,24 @@ public sealed class RealMigrationRlsTests
                 crossTenantRunInsert.Parameters.AddWithValue("@tenantB", tenantB);
                 crossTenantRunInsert.Parameters.AddWithValue("@siteB", siteB);
                 await Assert.ThrowsAsync<SqlException>(() => crossTenantRunInsert.ExecuteNonQueryAsync());
+            }
+
+            await using (var crossTenantRunUpdate = connection.CreateCommand())
+            {
+                // The old row belongs to the current tenant and the new composite
+                // site ownership is valid, so the AFTER UPDATE RLS block predicate
+                // is what must reject this ownership transfer.
+                crossTenantRunUpdate.CommandText = """
+                    UPDATE dbo.crawl_runs
+                    SET tenant_id = @tenantB,
+                        site_id = @siteB,
+                        status = N'completed'
+                    WHERE id = @runA;
+                    """;
+                crossTenantRunUpdate.Parameters.AddWithValue("@tenantB", tenantB);
+                crossTenantRunUpdate.Parameters.AddWithValue("@siteB", siteB);
+                crossTenantRunUpdate.Parameters.AddWithValue("@runA", runA!.Value);
+                await Assert.ThrowsAsync<SqlException>(() => crossTenantRunUpdate.ExecuteNonQueryAsync());
             }
 
             await using (var crossTenantHeadingInsert = connection.CreateCommand())

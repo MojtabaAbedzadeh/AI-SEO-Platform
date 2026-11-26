@@ -156,7 +156,6 @@ public sealed class AppDbContext(
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.TenantId).HasColumnName("tenant_id");
             e.Property(x => x.SiteId).HasColumnName("site_id");
-            e.Property(x => x.CrawlRunId).HasColumnName("crawl_run_id");
             e.Property(x => x.Status).HasColumnName("status").HasMaxLength(24).IsRequired();
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.StartedAt).HasColumnName("started_at");
@@ -192,6 +191,7 @@ public sealed class AppDbContext(
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.TenantId).HasColumnName("tenant_id");
             e.Property(x => x.SiteId).HasColumnName("site_id");
+            e.Property(x => x.CrawlRunId).HasColumnName("crawl_run_id");
             e.Property(x => x.Url).HasColumnName("url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.NormalizedUrl).HasColumnName("normalized_url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.DiscoveredFromUrl).HasColumnName("discovered_from_url").HasMaxLength(2048);

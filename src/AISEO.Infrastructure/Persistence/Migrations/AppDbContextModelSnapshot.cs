@@ -165,6 +165,9 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_crawl_queue_site_run_url");
 
+                    b.HasIndex("TenantId", "SiteId", "CrawlRunId")
+                        .HasDatabaseName("IX_crawl_queue_tenant_site_crawl_run");
+
                     b.HasIndex("TenantId", "CrawlRunId", "Status")
                         .HasDatabaseName("IX_crawl_queue_tenant_run_status");
 

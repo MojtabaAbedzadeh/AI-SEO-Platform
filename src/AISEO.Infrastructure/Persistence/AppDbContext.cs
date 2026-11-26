@@ -179,7 +179,8 @@ public sealed class AppDbContext(
                 .WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.SiteId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id })
-                .OnDelete(DeleteBehavior.Restrict);
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_crawl_runs_sites");
         });
 
         // Durable crawl queue
@@ -231,7 +232,8 @@ public sealed class AppDbContext(
                 .WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.SiteId, x.CrawlRunId })
                 .HasPrincipalKey(x => new { x.TenantId, x.SiteId, x.Id })
-                .OnDelete(DeleteBehavior.Restrict);
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_crawl_queue_crawl_runs");
         });
 
         // Licenses

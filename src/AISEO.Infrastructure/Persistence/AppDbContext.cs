@@ -16,6 +16,7 @@ public sealed class AppDbContext(
     public DbSet<Site> Sites => Set<Site>();
     public DbSet<License> Licenses => Set<License>();
     public DbSet<CrawlQueueEntry> CrawlQueueEntries => Set<CrawlQueueEntry>();
+    public DbSet<CrawlRun> CrawlRuns => Set<CrawlRun>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -146,6 +147,41 @@ public sealed class AppDbContext(
         });
 
 
+        // Crawl run history
+        builder.Entity<CrawlRun>(e =>
+        {
+            e.ToTable("crawl_runs");
+            e.HasKey(x => x.Id);
+
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.TenantId).HasColumnName("tenant_id");
+            e.Property(x => x.SiteId).HasColumnName("site_id");
+            e.Property(x => x.CrawlRunId).HasColumnName("crawl_run_id");
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(24).IsRequired();
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.StartedAt).HasColumnName("started_at");
+            e.Property(x => x.CompletedAt).HasColumnName("completed_at");
+
+            e.HasAlternateKey(x => new { x.TenantId, x.SiteId, x.Id })
+                .HasName("AK_crawl_runs_tenant_site_id");
+
+            e.HasIndex(x => new { x.TenantId, x.SiteId, x.CreatedAt })
+                .HasDatabaseName("IX_crawl_runs_tenant_site_created_at");
+
+            e.HasIndex(x => new { x.TenantId, x.Status, x.CreatedAt })
+                .HasDatabaseName("IX_crawl_runs_tenant_status_created_at");
+
+            e.HasQueryFilter(x =>
+                tenantContext.TenantId != null &&
+                x.TenantId == tenantContext.TenantId);
+
+            e.HasOne<Site>()
+                .WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.SiteId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // Durable crawl queue
         builder.Entity<CrawlQueueEntry>(e =>
         {
@@ -170,9 +206,12 @@ public sealed class AppDbContext(
             e.Property(x => x.StartedAt).HasColumnName("started_at");
             e.Property(x => x.CompletedAt).HasColumnName("completed_at");
 
-            e.HasIndex(x => new { x.SiteId, x.NormalizedUrl })
+            e.HasIndex(x => new { x.SiteId, x.CrawlRunId, x.NormalizedUrl })
                 .IsUnique()
-                .HasDatabaseName("UX_crawl_queue_site_url");
+                .HasDatabaseName("UX_crawl_queue_site_run_url");
+
+            e.HasIndex(x => new { x.TenantId, x.CrawlRunId, x.Status })
+                .HasDatabaseName("IX_crawl_queue_tenant_run_status");
             e.HasIndex(x => new { x.TenantId, x.Status, x.AvailableAt })
                 .HasDatabaseName("IX_crawl_queue_claim");
             e.HasIndex(x => new { x.Status, x.LeaseExpiresAt })
@@ -187,6 +226,12 @@ public sealed class AppDbContext(
                 .HasForeignKey(x => new { x.TenantId, x.SiteId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id })
                 .OnDelete(DeleteBehavior.Cascade);
+
+            e.HasOne<CrawlRun>()
+                .WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.SiteId, x.CrawlRunId })
+                .HasPrincipalKey(x => new { x.TenantId, x.SiteId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         // Licenses

@@ -193,6 +193,50 @@ public sealed class DurableCrawlWorker(
                             ("@siteId", item.SiteId, DbType.Guid),
                             ("@tenantId", tenantId, DbType.Guid));
 
+                        if (item.CrawlRunId is Guid completedRunId)
+                        {
+                            await ExecuteInTransactionAsync(connection, completionTransaction, """
+                                UPDATE dbo.crawl_runs
+                                SET status = CASE
+                                        WHEN EXISTS
+                                        (
+                                            SELECT 1 FROM dbo.crawl_queue
+                                            WHERE tenant_id = @tenantId
+                                              AND crawl_run_id = @crawlRunId
+                                              AND status = N'failed'
+                                        )
+                                        THEN CASE
+                                            WHEN EXISTS
+                                            (
+                                                SELECT 1 FROM dbo.crawl_queue
+                                                WHERE tenant_id = @tenantId
+                                                  AND crawl_run_id = @crawlRunId
+                                                  AND status = N'completed'
+                                            )
+                                            THEN N'completed_with_errors'
+                                            ELSE N'failed'
+                                        END
+                                        ELSE N'completed'
+                                    END,
+                                    completed_at = SYSUTCDATETIME()
+                                WHERE id = @crawlRunId
+                                  AND tenant_id = @tenantId
+                                  AND site_id = @siteId
+                                  AND status IN (N'queued', N'running')
+                                  AND NOT EXISTS
+                                  (
+                                      SELECT 1 FROM dbo.crawl_queue
+                                      WHERE tenant_id = @tenantId
+                                        AND crawl_run_id = @crawlRunId
+                                        AND status IN (N'pending', N'leased')
+                                  );
+                                """,
+                                cancellationToken,
+                                ("@tenantId", tenantId, DbType.Guid),
+                                ("@crawlRunId", completedRunId, DbType.Guid),
+                                ("@siteId", item.SiteId, DbType.Guid));
+                        }
+
                         await completionTransaction.CommitAsync(cancellationToken);
                     }
 
@@ -586,7 +630,8 @@ public sealed class DurableCrawlWorker(
                     WHERE NOT EXISTS
                     (
                         SELECT 1 FROM dbo.crawl_queue
-                        WHERE site_id = @siteId
+                        WHERE tenant_id = @tenantId
+                          AND site_id = @siteId
                           AND normalized_url = @normalizedUrl
                           AND
                           (
@@ -660,7 +705,17 @@ public sealed class DurableCrawlWorker(
                                       AND crawl_run_id = @crawlRunId
                                       AND status = N'failed'
                                 )
-                                THEN N'completed_with_errors'
+                                THEN CASE
+                                    WHEN EXISTS
+                                    (
+                                        SELECT 1 FROM dbo.crawl_queue
+                                        WHERE tenant_id = @tenantId
+                                          AND crawl_run_id = @crawlRunId
+                                          AND status = N'completed'
+                                    )
+                                    THEN N'completed_with_errors'
+                                    ELSE N'failed'
+                                END
                                 ELSE N'completed'
                             END,
                             completed_at = SYSUTCDATETIME()

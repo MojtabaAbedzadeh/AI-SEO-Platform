@@ -297,20 +297,21 @@ public sealed class DurableCrawlWorker(
         AddParameter(command, "@leaseToken", leaseToken, DbType.String);
         AddParameter(command, "@leaseSeconds", _options.LeaseDurationSeconds, DbType.Int32);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-            return null;
+        ClaimedCrawl claimed;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                return null;
 
-        var claimed = new ClaimedCrawl(
-            reader.GetGuid(0),
-            reader.GetGuid(1),
-            reader.IsDBNull(2) ? null : reader.GetGuid(2),
-            reader.GetString(3),
-            reader.GetInt32(4),
-            reader.GetInt32(5),
-            reader.GetString(6));
-
-        await reader.DisposeAsync();
+            claimed = new ClaimedCrawl(
+                reader.GetGuid(0),
+                reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                reader.GetString(3),
+                reader.GetInt32(4),
+                reader.GetInt32(5),
+                reader.GetString(6));
+        }
 
         if (claimed.CrawlRunId is Guid crawlRunId)
         {
@@ -678,7 +679,8 @@ public sealed class DurableCrawlWorker(
             tenantId,
             async connection =>
             {
-                await ExecuteAsync(connection, """
+                await using var failureTransaction = await connection.BeginTransactionAsync(cancellationToken);
+                await ExecuteInTransactionAsync(connection, failureTransaction, """
                     UPDATE dbo.crawl_queue
                     SET status = @status,
                         available_at = CASE WHEN @retry = 1
@@ -743,6 +745,7 @@ public sealed class DurableCrawlWorker(
                     ("@leaseToken", item.LeaseToken, DbType.String),
                     ("@crawlRunId", item.CrawlRunId.HasValue ? (object)item.CrawlRunId.Value : DBNull.Value, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid));
+                await failureTransaction.CommitAsync(cancellationToken);
                 return true;
             },
             cancellationToken);

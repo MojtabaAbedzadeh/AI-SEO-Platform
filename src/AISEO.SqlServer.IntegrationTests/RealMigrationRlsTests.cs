@@ -378,6 +378,10 @@ public sealed class RealMigrationRlsTests
                 Assert.Equal(51000, downgradeException.Number);
             }
 
+            // The downgrade guard deliberately clears SESSION_CONTEXT before throwing.
+            // Restore tenant A so RLS permits this test-only cleanup.
+            await SetTenantAsync(connection, tenantA);
+
             // Remove only the extra test run so the later full downgrade can proceed.
             await using (var repeatedRunCleanup = connection.CreateCommand())
             {

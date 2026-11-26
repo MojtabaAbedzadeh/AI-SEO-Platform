@@ -1,4 +1,4 @@
-import type { PageDetail, PageList, Session, Site, Tenant, User } from "../types";
+import type { CrawlRunList, PageDetail, PageList, Session, Site, Tenant, User } from "../types";
 
 const base = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 type Envelope<T> = { data: T };
@@ -94,9 +94,22 @@ export async function crawlSite(session: Session, siteId: string) {
   );
   return result.data;
 }
-export async function listPages(session: Session, siteId: string, page = 1): Promise<PageList> {
+export async function listCrawlRuns(session: Session, siteId: string): Promise<CrawlRunList> {
+  const result = await request<Envelope<CrawlRunList>>(
+    "/api/v1/sites/" + encodeURIComponent(siteId) + "/crawls?page=1&pageSize=50",
+    { token: session.accessToken, tenantId: session.activeTenantId }
+  );
+  return result.data;
+}
+export async function listPages(
+  session: Session,
+  siteId: string,
+  page = 1,
+  crawlRunId?: string
+): Promise<PageList> {
+  const runQuery = crawlRunId ? "&crawlRunId=" + encodeURIComponent(crawlRunId) : "";
   const result = await request<Envelope<PageList>>(
-    "/api/v1/sites/" + siteId + "/pages?page=" + page + "&pageSize=50",
+    "/api/v1/sites/" + encodeURIComponent(siteId) + "/pages?page=" + page + "&pageSize=50" + runQuery,
     { token: session.accessToken, tenantId: session.activeTenantId }
   );
   return result.data;

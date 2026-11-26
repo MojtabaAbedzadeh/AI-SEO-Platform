@@ -5,11 +5,14 @@ on:
     branches:
       - feature/seo-scoring-persistence
       - feature/customer-dashboard-foundation
+      - feature/crawl-history
+      - feature/crawl-run-comparison
       - main
   push:
     branches:
       - feature/customer-dashboard-foundation
       - feature/crawl-history
+      - feature/crawl-run-comparison
 
 permissions:
   contents: read

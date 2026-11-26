@@ -25,7 +25,7 @@ Each queue entry belongs to a crawl run. A new run creates new queue entries, so
 
 The current API does not yet calculate page-by-page differences or historical SEO trend deltas. Those comparisons can be added on top of the run-scoped page results without changing the existing snapshots.
 
-The migration uses SQL statements and does not add EF entity mappings, so the EF model snapshot is intentionally unchanged.
+The crawl-run migration adds EF entity mappings for `CrawlRun` and `CrawlQueueEntry.CrawlRunId`, and the EF model snapshot is updated accordingly. The normalized child tables remain SQL-managed and do not have EF entity mappings.
 
 ## Validation
 

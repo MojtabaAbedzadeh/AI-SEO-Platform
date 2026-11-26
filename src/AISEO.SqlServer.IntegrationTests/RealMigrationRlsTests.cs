@@ -133,7 +133,6 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
-            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
             Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
             Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
             Assert.Equal("1.0.0", await ScalarStringAsync(connection, "SELECT seo_scoring_version FROM dbo.crawl_page_results;"));
@@ -144,6 +143,7 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
 
             await SetTenantAsync(connection, tenantB);
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
             Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
             Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));

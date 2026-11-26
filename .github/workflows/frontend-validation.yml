@@ -15,6 +15,7 @@ on:
       - feature/crawl-history
       - feature/crawl-run-comparison
       - feature/crawl-issue-comparison
+      - feature/site-issue-inventory
 
 permissions:
   contents: read

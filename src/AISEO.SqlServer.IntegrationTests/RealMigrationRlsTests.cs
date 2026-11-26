@@ -368,6 +368,31 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_alternate_languages;"));
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
 
+            // The downgrade must refuse to collapse repeated URLs from distinct runs.
+            await SetTenantAsync(connection, tenantA);
+            await using (var blockedDowngradeDb = new AppDbContext(options, new TenantContext()))
+            {
+                await Assert.ThrowsAsync<SqlException>(() =>
+                    blockedDowngradeDb.Database.MigrateAsync("20261124180000_AddSeoScoringResults"));
+            }
+
+            // Remove only the extra test run so the later full downgrade can proceed.
+            await using (var repeatedRunCleanup = connection.CreateCommand())
+            {
+                repeatedRunCleanup.CommandText = """
+                    DELETE FROM dbo.crawl_queue
+                    WHERE id = @queueId AND tenant_id = @tenantA;
+
+                    DELETE FROM dbo.crawl_runs
+                    WHERE id = @runId AND tenant_id = @tenantA;
+                    """;
+                repeatedRunCleanup.Parameters.AddWithValue("@queueId", repeatedUrlQueueId);
+                repeatedRunCleanup.Parameters.AddWithValue("@runId", nextRunId);
+                repeatedRunCleanup.Parameters.AddWithValue("@tenantA", tenantA);
+                await repeatedRunCleanup.ExecuteNonQueryAsync();
+            }
+            await ClearTenantAsync(connection);
+
             // Verify SqlClient's pooled logical connection reset does not carry
             // a previous request's tenant context to the next borrower.
             await using (var firstBorrower = new SqlConnection(databaseConnectionString))

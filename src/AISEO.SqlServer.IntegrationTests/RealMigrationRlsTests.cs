@@ -51,7 +51,7 @@ public sealed class RealMigrationRlsTests
             // function or policy in this test: the migrations must do that.
             await using (var db = new AppDbContext(options, new TenantContext()))
             {
-                await db.Database.MigrateAsync();
+                await db.Database.MigrateAsync("20261124180000_AddSeoScoringResults");
             }
 
             await using var connection = new SqlConnection(databaseConnectionString);
@@ -63,7 +63,7 @@ public sealed class RealMigrationRlsTests
                 WHERE name = N'TenantIsolationPolicy' AND is_enabled = 1;
                 """));
 
-            Assert.Equal(50, await ScalarIntAsync(connection, """
+            Assert.Equal(45, await ScalarIntAsync(connection, """
                 SELECT COUNT(*)
                 FROM sys.security_predicates AS p
                 INNER JOIN sys.security_policies AS sp
@@ -71,7 +71,7 @@ public sealed class RealMigrationRlsTests
                 WHERE sp.name = N'TenantIsolationPolicy';
                 """));
 
-            Assert.Equal(10, await ScalarIntAsync(connection, """
+            Assert.Equal(9, await ScalarIntAsync(connection, """
                 SELECT COUNT(DISTINCT p.target_object_id)
                 FROM sys.security_predicates AS p
                 INNER JOIN sys.security_policies AS sp
@@ -115,23 +115,45 @@ public sealed class RealMigrationRlsTests
 
             await SetTenantAsync(connection, tenantA);
             var queueA = await InsertTenantDataAsync(connection, tenantA, siteA, "a");
-            var runA = await InsertCrawlRunAsync(connection, tenantA, siteA);
-            await AssignQueueToRunAsync(connection, tenantA, queueA, runA);
             var pageResultA = await InsertPageResultAsync(connection, tenantA, siteA, queueA, "a");
             await InsertNormalizedPageDataAsync(connection, tenantA, pageResultA, "a");
 
             await SetTenantAsync(connection, tenantB);
             var queueB = await InsertTenantDataAsync(connection, tenantB, siteB, "b");
-            var runB = await InsertCrawlRunAsync(connection, tenantB, siteB);
-            await AssignQueueToRunAsync(connection, tenantB, queueB, runB);
             var pageResultB = await InsertPageResultAsync(connection, tenantB, siteB, queueB, "b");
             await InsertNormalizedPageDataAsync(connection, tenantB, pageResultB, "b");
+
+            // Apply the new history migration only after legacy queue and page
+            // rows exist. This verifies that the migration preserves them by
+            // assigning one baseline run per site.
+            await using (var db = new AppDbContext(options, new TenantContext()))
+            {
+                await db.Database.MigrateAsync();
+            }
+
+            Assert.Equal(50, await ScalarIntAsync(connection, """
+                SELECT COUNT(*)
+                FROM sys.security_predicates AS p
+                INNER JOIN sys.security_policies AS sp
+                    ON sp.object_id = p.object_id
+                WHERE sp.name = N'TenantIsolationPolicy';
+                """));
+
+            Assert.Equal(10, await ScalarIntAsync(connection, """
+                SELECT COUNT(DISTINCT p.target_object_id)
+                FROM sys.security_predicates AS p
+                INNER JOIN sys.security_policies AS sp
+                    ON sp.object_id = p.object_id
+                WHERE sp.name = N'TenantIsolationPolicy';
+                """));
 
             await SetTenantAsync(connection, tenantA);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.sites;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.licenses;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue WHERE crawl_run_id IS NOT NULL;"));
+            Assert.Equal("running", await ScalarStringAsync(connection, "SELECT status FROM dbo.crawl_runs;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
             Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
             Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
@@ -144,6 +166,8 @@ public sealed class RealMigrationRlsTests
 
             await SetTenantAsync(connection, tenantB);
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_runs;"));
+            Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_queue WHERE crawl_run_id IS NOT NULL;"));
+            Assert.Equal("running", await ScalarStringAsync(connection, "SELECT status FROM dbo.crawl_runs;"));
             Assert.Equal(1, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_results;"));
             Assert.Equal(87.50m, await ScalarDecimalAsync(connection, "SELECT seo_score FROM dbo.crawl_page_results;"));
             Assert.Equal(70, await ScalarIntAsync(connection, "SELECT seo_coverage_percent FROM dbo.crawl_page_results;"));
@@ -355,42 +379,6 @@ public sealed class RealMigrationRlsTests
         }
 
         return queueId;
-    }
-
-    private static async Task<Guid> InsertCrawlRunAsync(
-        SqlConnection connection,
-        Guid tenantId,
-        Guid siteId)
-    {
-        var runId = Guid.NewGuid();
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT dbo.crawl_runs (id, tenant_id, site_id, status, created_at)
-            VALUES (@id, @tenantId, @siteId, N'queued', SYSUTCDATETIME());
-            """;
-        command.Parameters.AddWithValue("@id", runId);
-        command.Parameters.AddWithValue("@tenantId", tenantId);
-        command.Parameters.AddWithValue("@siteId", siteId);
-        await command.ExecuteNonQueryAsync();
-        return runId;
-    }
-
-    private static async Task AssignQueueToRunAsync(
-        SqlConnection connection,
-        Guid tenantId,
-        Guid queueId,
-        Guid runId)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE dbo.crawl_queue
-            SET crawl_run_id = @runId
-            WHERE id = @queueId AND tenant_id = @tenantId;
-            """;
-        command.Parameters.AddWithValue("@runId", runId);
-        command.Parameters.AddWithValue("@queueId", queueId);
-        command.Parameters.AddWithValue("@tenantId", tenantId);
-        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<Guid> InsertPageResultAsync(

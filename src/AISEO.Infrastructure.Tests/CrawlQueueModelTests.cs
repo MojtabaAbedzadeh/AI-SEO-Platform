@@ -1,6 +1,8 @@
 using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Xunit;
 
 namespace AISEO.Infrastructure.Tests;
@@ -16,7 +18,8 @@ public sealed class CrawlQueueModelTests
             .Options;
 
         using var db = new AppDbContext(options, tenantContext);
-        var entity = db.Model.FindEntityType(typeof(CrawlQueueEntry));
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var entity = model.FindEntityType(typeof(CrawlQueueEntry));
 
         Assert.NotNull(entity);
         Assert.Equal("crawl_queue", entity!.GetTableName());
@@ -57,7 +60,7 @@ public sealed class CrawlQueueModelTests
                     nameof(CrawlQueueEntry.CrawlRunId)
                 }));
 
-        var runEntity = db.Model.FindEntityType(typeof(CrawlRun));
+        var runEntity = model.FindEntityType(typeof(CrawlRun));
         Assert.NotNull(runEntity);
         var crawlRunEntity = runEntity!;
         Assert.Equal("crawl_runs", crawlRunEntity.GetTableName());

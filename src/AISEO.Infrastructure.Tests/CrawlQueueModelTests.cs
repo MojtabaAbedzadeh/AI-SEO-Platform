@@ -38,6 +38,27 @@ public sealed class CrawlQueueModelTests
                     nameof(CrawlQueueEntry.Status),
                     nameof(CrawlQueueEntry.AvailableAt)
                 }));
+        Assert.Contains(entity.GetIndexes(), index =>
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlQueueEntry.TenantId),
+                    nameof(CrawlQueueEntry.SiteId),
+                    nameof(CrawlQueueEntry.CrawlRunId)
+                }));
+
+        var runEntity = db.Model.FindEntityType(typeof(CrawlRun));
+        Assert.NotNull(runEntity);
+        Assert.Equal("crawl_runs", runEntity!.GetTableName());
+        Assert.Contains(runEntity.GetIndexes(), index =>
+            index.IsUnique &&
+            index.GetFilter() == "[status] IN (N'queued', N'running')" &&
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlRun.TenantId),
+                    nameof(CrawlRun.SiteId)
+                }));
     }
 
     [Fact]

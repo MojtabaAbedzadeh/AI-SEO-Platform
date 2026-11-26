@@ -111,39 +111,59 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
             });
         }
 
-        var normalizedUrl = NormalizeCrawlUrl(startUri);
-        var existing = await db.CrawlQueueEntries
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x =>
-                x.SiteId == site.Id &&
-                x.NormalizedUrl == normalizedUrl &&
-                (x.Status == "pending" || x.Status == "leased"), ct);
+        var existingRun = await db.CrawlRuns.AsNoTracking()
+            .Where(run =>
+                run.SiteId == site.Id &&
+                (run.Status == "queued" || run.Status == "running"))
+            .OrderByDescending(run => run.CreatedAt)
+            .FirstOrDefaultAsync(ct);
 
-        if (existing is not null)
+        if (existingRun is not null)
         {
+            var activeEntry = await db.CrawlQueueEntries.AsNoTracking()
+                .Where(entry =>
+                    entry.SiteId == site.Id &&
+                    entry.CrawlRunId == existingRun.Id &&
+                    (entry.Status == "pending" || entry.Status == "leased"))
+                .OrderBy(entry => entry.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
             return Accepted(new
             {
                 data = new
                 {
-                    crawlQueueEntryId = existing.Id,
-                    status = existing.Status,
+                    crawlRunId = existingRun.Id,
+                    crawlQueueEntryId = activeEntry?.Id,
+                    status = existingRun.Status,
                     duplicate = true
                 }
             });
         }
 
+        var tenantId = tenantContext.TenantId
+            ?? throw new InvalidOperationException("Tenant context is missing.");
+
+        var run = new CrawlRun
+        {
+            TenantId = tenantId,
+            SiteId = site.Id,
+            Status = "queued",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
         var entry = new CrawlQueueEntry
         {
-            TenantId = tenantContext.TenantId
-                ?? throw new InvalidOperationException("Tenant context is missing."),
+            TenantId = tenantId,
             SiteId = site.Id,
+            CrawlRunId = run.Id,
             Url = startUri.AbsoluteUri,
-            NormalizedUrl = normalizedUrl,
+            NormalizedUrl = NormalizeCrawlUrl(startUri),
             Depth = 0,
             Status = "pending",
             AvailableAt = DateTimeOffset.UtcNow
         };
 
+        db.CrawlRuns.Add(run);
         db.CrawlQueueEntries.Add(entry);
         await db.SaveChangesAsync(ct);
 
@@ -151,8 +171,9 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         {
             data = new
             {
+                crawlRunId = run.Id,
                 crawlQueueEntryId = entry.Id,
-                status = entry.Status,
+                status = run.Status,
                 duplicate = false
             }
         });

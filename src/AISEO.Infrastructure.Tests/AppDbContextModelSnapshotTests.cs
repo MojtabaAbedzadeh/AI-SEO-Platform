@@ -22,7 +22,12 @@ public sealed class AppDbContextModelSnapshotTests
         var snapshot = db.GetService<IMigrationsAssembly>().ModelSnapshot;
         Assert.NotNull(snapshot);
 
-        var snapshotModel = snapshot!.Model.GetRelationalModel();
+        // A ModelSnapshot exposes its model before provider-specific runtime
+        // dependencies (including the relational model) have been initialized.
+        // EF's migrator performs this initialization before comparing snapshots.
+        var snapshotModel = db.GetService<IModelRuntimeInitializer>()
+            .Initialize(snapshot!.Model, designTime: true)
+            .GetRelationalModel();
         var currentModel = db.GetService<IDesignTimeModel>().Model.GetRelationalModel();
         var differences = db.GetService<IMigrationsModelDiffer>()
             .GetDifferences(snapshotModel, currentModel);

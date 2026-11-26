@@ -275,6 +275,7 @@ export default function App() {
     try {
       const result = await crawlSite(session, id);
       if (result.crawlRunId) setSelectedRunId(result.crawlRunId);
+      setPageNumber(1);
       setToast(result.duplicate ? "درخواست خزش این سایت از قبل در صف قرار دارد." : "درخواست خزش ثبت شد و در صف پردازش قرار گرفت.");
       setRefresh((value) => value + 1);
     } catch (err) { setToast(err instanceof Error ? err.message : "ثبت درخواست خزش ناموفق بود."); }
@@ -317,7 +318,7 @@ export default function App() {
             <section className="columns">
               <div className="panel">
                 <div className="panel-head"><div><h3>وضعیت تحلیل سایت</h3><p>یک وب‌سایت را برای مشاهده گزارش انتخاب کنید.</p></div><BarChart3 size={20} /></div>
-                <div className="select-row"><select value={siteId} onChange={(e) => setSiteId(e.target.value)}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
+                <div className="select-row"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setSelectedRunId(""); setPageNumber(1); }}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
                 <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین فقط بر اساس صفحات دریافت‌شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
                 <div className="panel-actions"><button className="primary" disabled={!selectedSite || busyCrawl === selectedSite.id} onClick={() => selectedSite && requestCrawl(selectedSite.id)}>{busyCrawl === selectedSite?.id ? <RefreshCw className="spin" size={15} /> : <Zap size={15} />} شروع خزش سایت</button><button className="link-button" onClick={() => setTab("pages")}>مشاهده صفحات <ArrowDownLeft size={15} /></button></div>
               </div>

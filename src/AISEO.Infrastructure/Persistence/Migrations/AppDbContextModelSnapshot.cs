@@ -60,6 +60,11 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                     b.HasAlternateKey("TenantId", "SiteId", "Id")
                         .HasName("AK_crawl_runs_tenant_site_id");
 
+                    b.HasIndex("TenantId", "SiteId")
+                        .IsUnique()
+                        .HasFilter("[status] IN (N'queued', N'running')")
+                        .HasDatabaseName("UX_crawl_runs_one_active_per_site");
+
                     b.HasIndex("TenantId", "SiteId", "CreatedAt")
                         .HasDatabaseName("IX_crawl_runs_tenant_site_created_at");
 

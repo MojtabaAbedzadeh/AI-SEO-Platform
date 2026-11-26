@@ -41,7 +41,12 @@ public sealed class AddCrawlRunHistory : Migration
 
             ALTER TABLE dbo.crawl_queue
                 ADD crawl_run_id uniqueidentifier NULL;
+            """);
 
+        // Run the backfill in a separate SQL batch. SQL Server compiles a batch
+        // before executing its ALTER TABLE statement, so referencing crawl_run_id
+        // later in the same batch can fail with "Invalid column name".
+        migrationBuilder.Sql("""
             -- Preserve the current queue and page snapshot as one baseline run
             -- per site. New runs will receive their own queue rows from this point on.
             DECLARE @legacyRuns TABLE

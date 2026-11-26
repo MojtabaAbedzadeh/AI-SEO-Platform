@@ -30,10 +30,10 @@ public sealed class AddCrawlRunHistory : Migration
             );
 
             CREATE INDEX IX_crawl_runs_tenant_site_created_at
-                ON dbo.crawl_runs (tenant_id, site_id, created_at DESC);
+                ON dbo.crawl_runs (tenant_id, site_id, created_at);
 
             CREATE INDEX IX_crawl_runs_tenant_status_created_at
-                ON dbo.crawl_runs (tenant_id, status, created_at DESC);
+                ON dbo.crawl_runs (tenant_id, status, created_at);
 
             ALTER TABLE dbo.crawl_queue
                 ADD crawl_run_id uniqueidentifier NULL;

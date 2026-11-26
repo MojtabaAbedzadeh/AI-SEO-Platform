@@ -281,6 +281,11 @@ export default function App() {
   }, [siteId, session?.activeTenantId]);
 
   useEffect(() => {
+    setIssuePage(1);
+    setIssueResult(null);
+  }, [selectedRunId]);
+
+  useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) {
       setRuns([]);
       setRunTotalPages(0);

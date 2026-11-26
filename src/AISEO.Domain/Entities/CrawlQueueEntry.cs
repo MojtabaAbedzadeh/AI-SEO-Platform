@@ -9,6 +9,7 @@ public sealed class CrawlQueueEntry
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TenantId { get; set; }
     public Guid SiteId { get; set; }
+    public Guid? CrawlRunId { get; set; }
     public string Url { get; set; } = string.Empty;
     public string NormalizedUrl { get; set; } = string.Empty;
     public string? DiscoveredFromUrl { get; set; }

@@ -377,7 +377,28 @@ public sealed class CrawlRunsController(
         await using (var issueCommand = connection.CreateCommand())
         {
             issueCommand.CommandText = """
-                WITH from_page_issues AS
+                WITH matched_pages AS
+                (
+                    SELECT DISTINCT from_queue.normalized_url
+                    FROM dbo.crawl_queue AS from_queue
+                    INNER JOIN dbo.crawl_page_results AS from_result
+                        ON from_result.tenant_id = from_queue.tenant_id
+                       AND from_result.site_id = from_queue.site_id
+                       AND from_result.crawl_queue_id = from_queue.id
+                    INNER JOIN dbo.crawl_queue AS to_queue
+                        ON to_queue.tenant_id = from_queue.tenant_id
+                       AND to_queue.site_id = from_queue.site_id
+                       AND to_queue.normalized_url = from_queue.normalized_url
+                    INNER JOIN dbo.crawl_page_results AS to_result
+                        ON to_result.tenant_id = to_queue.tenant_id
+                       AND to_result.site_id = to_queue.site_id
+                       AND to_result.crawl_queue_id = to_queue.id
+                    WHERE from_queue.tenant_id = @tenantId
+                      AND from_queue.site_id = @siteId
+                      AND from_queue.crawl_run_id = @fromRunId
+                      AND to_queue.crawl_run_id = @toRunId
+                ),
+                from_page_issues AS
                 (
                     SELECT DISTINCT
                         queue.normalized_url,
@@ -392,6 +413,8 @@ public sealed class CrawlRunsController(
                         ON result.tenant_id = queue.tenant_id
                        AND result.site_id = queue.site_id
                        AND result.crawl_queue_id = queue.id
+                    INNER JOIN matched_pages AS matched
+                        ON matched.normalized_url = queue.normalized_url
                     CROSS APPLY OPENJSON(result.seo_score_json, '$.issues')
                     WITH
                     (
@@ -422,6 +445,8 @@ public sealed class CrawlRunsController(
                         ON result.tenant_id = queue.tenant_id
                        AND result.site_id = queue.site_id
                        AND result.crawl_queue_id = queue.id
+                    INNER JOIN matched_pages AS matched
+                        ON matched.normalized_url = queue.normalized_url
                     CROSS APPLY OPENJSON(result.seo_score_json, '$.issues')
                     WITH
                     (

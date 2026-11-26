@@ -16,11 +16,11 @@ Provider فعال EF Core: `Microsoft.EntityFrameworkCore.SqlServer`.
 1. EF Core Global Query Filters با TenantContext scoped.
 2. SQL Server Row-Level Security با SESSION_CONTEXT.
 
-Middleware پس از بررسی عضویت فعال، transaction را باز می‌کند، SESSION_CONTEXT را تنظیم می‌کند و پیش از پایان درخواست آن را پاک می‌کند. Runtime login نباید sysadmin یا db_owner باشد.
+Middleware پس از بررسی عضویت فعال، یک اتصال SQL را برای محدوده درخواست باز و ثابت نگه می‌دارد، SESSION_CONTEXT را تنظیم می‌کند و پیش از پایان درخواست آن را پاک می‌کند. برای کل درخواست transaction سراسری باز نمی‌شود. Runtime login نباید sysadmin یا db_owner باشد.
 
-## موارد تکمیل‌نشده
-- Entity/Configuration تمام جداول محصول.
-- Migration کامل و Snapshot.
-- RLS برای همه جدول‌های tenant-owned.
-- تست integration با SQL Server واقعی و connection pooling.
-- مدیریت مسیر Platform Admin و Site Connector به‌صورت جدا.
+## وضعیت و موارد تکمیل‌نشده
+- Entity/Configuration همه جداول محصول هنوز کامل نیست. `CrawlRun` و ارتباط `CrawlQueueEntry` با آن در EF نگاشت شده‌اند؛ نتایج صفحه و جداول فرزند normalized همچنان با SQL مدیریت می‌شوند.
+- Migrationها و Model Snapshot برای موجودیت‌های نگاشت‌شده به‌روز هستند، اما اسکیمای کامل همه قابلیت‌های محصول هنوز وجود ندارد.
+- RLS فعلاً ۱۰ جدول tenant-owned را با ۵۰ predicate پوشش می‌دهد؛ جدول‌های آینده نیز باید به‌صورت tenant-scoped اضافه شوند.
+- تست Integration با SQL Server برای Migrationها و RLS وجود دارد؛ تست کامل connection-pooling، API End-to-End و همه مسیرهای Production هنوز لازم است.
+- مدیریت مسیر Platform Admin و Site Connector به‌صورت جدا هنوز تکمیل نشده است.

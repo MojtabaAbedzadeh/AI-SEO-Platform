@@ -22,6 +22,16 @@ public sealed class CrawlQueueModelTests
         Assert.Equal("crawl_queue", entity!.GetTableName());
         Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.TenantId)));
         Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.SiteId)));
+        Assert.False(entity.FindProperty(nameof(CrawlQueueEntry.CrawlRunId))!.IsNullable);
+        Assert.Contains(entity.GetForeignKeys(), foreignKey =>
+            foreignKey.IsRequired &&
+            foreignKey.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlQueueEntry.TenantId),
+                    nameof(CrawlQueueEntry.SiteId),
+                    nameof(CrawlQueueEntry.CrawlRunId)
+                }));
         Assert.Contains(entity.GetIndexes(), index =>
             index.Properties.Select(property => property.Name)
                 .SequenceEqual(new[]
@@ -109,17 +119,23 @@ public sealed class CrawlQueueModelTests
         var siteA = Guid.NewGuid();
         var siteB = Guid.NewGuid();
         var tenantContext = new TenantContext();
+        var runA = Guid.NewGuid();
+        var runB = Guid.NewGuid();
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
 
         await using (var seed = new AppDbContext(options, tenantContext))
         {
+            seed.CrawlRuns.AddRange(
+                new CrawlRun { Id = runA, TenantId = tenantA, SiteId = siteA, Status = "queued" },
+                new CrawlRun { Id = runB, TenantId = tenantB, SiteId = siteB, Status = "queued" });
             seed.CrawlQueueEntries.AddRange(
                 new CrawlQueueEntry
                 {
                     TenantId = tenantA,
                     SiteId = siteA,
+                    CrawlRunId = runA,
                     Url = "https://a.example/",
                     NormalizedUrl = "https://a.example/"
                 },
@@ -127,6 +143,7 @@ public sealed class CrawlQueueModelTests
                 {
                     TenantId = tenantB,
                     SiteId = siteB,
+                    CrawlRunId = runB,
                     Url = "https://b.example/",
                     NormalizedUrl = "https://b.example/"
                 });
@@ -151,12 +168,22 @@ public sealed class CrawlQueueModelTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
 
+        var siteId = Guid.NewGuid();
+        var runId = Guid.NewGuid();
         await using (var seed = new AppDbContext(options, tenantContext))
         {
+            seed.CrawlRuns.Add(new CrawlRun
+            {
+                Id = runId,
+                TenantId = tenantId,
+                SiteId = siteId,
+                Status = "queued"
+            });
             seed.CrawlQueueEntries.Add(new CrawlQueueEntry
             {
                 TenantId = tenantId,
-                SiteId = Guid.NewGuid(),
+                SiteId = siteId,
+                CrawlRunId = runId,
                 Url = "https://example.com/",
                 NormalizedUrl = "https://example.com/"
             });

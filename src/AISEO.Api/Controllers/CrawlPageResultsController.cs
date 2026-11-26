@@ -112,20 +112,20 @@ public sealed class CrawlPageResultsController(
         {
             command.CommandText = """
                 SELECT
-                    id,
-                    crawl_queue_id,
-                    requested_url,
-                    final_url,
-                    http_status,
-                    title,
-                    meta_description,
-                    canonical_url,
-                    word_count,
-                    seo_score,
-                    seo_coverage_percent,
-                    seo_scoring_version,
-                    seo_score_json,
-                    crawled_at
+                    result.id,
+                    result.crawl_queue_id,
+                    result.requested_url,
+                    result.final_url,
+                    result.http_status,
+                    result.title,
+                    result.meta_description,
+                    result.canonical_url,
+                    result.word_count,
+                    result.seo_score,
+                    result.seo_coverage_percent,
+                    result.seo_scoring_version,
+                    result.seo_score_json,
+                    result.crawled_at
                 FROM dbo.crawl_page_results AS result
                 INNER JOIN dbo.crawl_queue AS queue
                     ON queue.id = result.crawl_queue_id

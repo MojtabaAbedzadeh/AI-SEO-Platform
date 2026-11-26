@@ -71,7 +71,9 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "Status", "CreatedAt")
                         .HasDatabaseName("IX_crawl_runs_tenant_status_created_at");
 
-                    b.ToTable("crawl_runs", (string)null);
+                    b.ToTable("crawl_runs", t => t.HasCheckConstraint(
+                        "CK_crawl_runs_status",
+                        "[status] IN (N'queued', N'running', N'completed', N'completed_with_errors', N'failed')"));
                 });
 
             modelBuilder.Entity("AISEO.Domain.Entities.CrawlQueueEntry", b =>

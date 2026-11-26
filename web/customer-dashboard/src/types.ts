@@ -96,8 +96,29 @@ export interface Page {
   seoScoreDetails: SeoScoreDetails | null;
   crawledAt: string;
 }
+export interface CrawlRun {
+  id: string;
+  status: string;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  totalPages: number;
+  processedPages: number;
+  successfulPages: number;
+  failedPages: number;
+  averageSeoScore: number | null;
+}
+export interface CrawlRunList {
+  siteId: string;
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  items: CrawlRun[];
+}
 export interface PageList {
   siteId: string;
+  crawlRunId: string | null;
   page: number;
   pageSize: number;
   totalCount: number;

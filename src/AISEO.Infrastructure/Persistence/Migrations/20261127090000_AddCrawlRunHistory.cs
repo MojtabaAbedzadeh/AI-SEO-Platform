@@ -51,19 +51,29 @@ public sealed class AddCrawlRunHistory : Migration
                 id uniqueidentifier NOT NULL
             );
 
+            INSERT @legacyRuns (tenant_id, site_id, id)
+            SELECT legacy.tenant_id, legacy.site_id, NEWID()
+            FROM
+            (
+                SELECT DISTINCT tenant_id, site_id
+                FROM dbo.crawl_queue
+            ) AS legacy;
+
             INSERT dbo.crawl_runs
                 (id, tenant_id, site_id, status, created_at, started_at, completed_at)
-            OUTPUT inserted.tenant_id, inserted.site_id, inserted.id
-                INTO @legacyRuns (tenant_id, site_id, id)
             SELECT
-                NEWID(),
+                legacy.id,
                 queue.tenant_id,
                 queue.site_id,
                 CASE
                     WHEN SUM(CASE WHEN queue.status IN (N'pending', N'leased') THEN 1 ELSE 0 END) > 0
                         THEN N'running'
                     WHEN SUM(CASE WHEN queue.status = N'failed' THEN 1 ELSE 0 END) > 0
-                        THEN N'completed_with_errors'
+                        THEN CASE
+                            WHEN SUM(CASE WHEN queue.status = N'completed' THEN 1 ELSE 0 END) > 0
+                                THEN N'completed_with_errors'
+                            ELSE N'failed'
+                        END
                     ELSE N'completed'
                 END,
                 MIN(queue.created_at),
@@ -74,7 +84,10 @@ public sealed class AddCrawlRunHistory : Migration
                     ELSE MAX(queue.completed_at)
                 END
             FROM dbo.crawl_queue AS queue
-            GROUP BY queue.tenant_id, queue.site_id;
+            INNER JOIN @legacyRuns AS legacy
+                ON legacy.tenant_id = queue.tenant_id
+               AND legacy.site_id = queue.site_id
+            GROUP BY legacy.id, queue.tenant_id, queue.site_id;
 
             UPDATE queue
             SET crawl_run_id = legacy.id

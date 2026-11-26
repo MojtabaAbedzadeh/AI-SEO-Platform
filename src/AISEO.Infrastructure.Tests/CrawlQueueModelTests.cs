@@ -50,6 +50,9 @@ public sealed class CrawlQueueModelTests
         var runEntity = db.Model.FindEntityType(typeof(CrawlRun));
         Assert.NotNull(runEntity);
         Assert.Equal("crawl_runs", runEntity!.GetTableName());
+        Assert.Contains(runEntity.GetCheckConstraints(), constraint =>
+            constraint.Name == "CK_crawl_runs_status" &&
+            constraint.Sql.Contains("completed_with_errors", StringComparison.Ordinal));
         Assert.Contains(runEntity.GetIndexes(), index =>
             index.IsUnique &&
             index.GetFilter() == "[status] IN (N'queued', N'running')" &&

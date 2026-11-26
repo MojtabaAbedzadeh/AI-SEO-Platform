@@ -94,9 +94,9 @@ export async function crawlSite(session: Session, siteId: string) {
   );
   return result.data;
 }
-export async function listCrawlRuns(session: Session, siteId: string): Promise<CrawlRunList> {
+export async function listCrawlRuns(session: Session, siteId: string, page = 1): Promise<CrawlRunList> {
   const result = await request<Envelope<CrawlRunList>>(
-    "/api/v1/sites/" + encodeURIComponent(siteId) + "/crawls?page=1&pageSize=50",
+    "/api/v1/sites/" + encodeURIComponent(siteId) + "/crawls?page=" + page + "&pageSize=50",
     { token: session.accessToken, tenantId: session.activeTenantId }
   );
   return result.data;

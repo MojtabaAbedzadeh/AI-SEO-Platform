@@ -630,7 +630,8 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId", "SiteId", "CrawlRunId")
                         .HasPrincipalKey("TenantId", "SiteId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict);
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_crawl_queue_crawl_runs");
 
                     b.HasOne("AISEO.Domain.Entities.Site", null)
                         .WithMany()
@@ -647,7 +648,8 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .HasForeignKey("TenantId", "SiteId")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .IsRequired()
+                        .HasConstraintName("FK_crawl_runs_sites");
                 });
 
             modelBuilder.Entity("AISEO.Domain.Entities.License", b =>

@@ -165,7 +165,44 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
 
         db.CrawlRuns.Add(run);
         db.CrawlQueueEntries.Add(entry);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // The filtered unique index is the final guard against concurrent
+            // crawl requests for the same site. Return the winning run instead
+            // of creating duplicate active executions.
+            var concurrentRun = await db.CrawlRuns.AsNoTracking()
+                .Where(existing =>
+                    existing.SiteId == site.Id &&
+                    (existing.Status == "queued" || existing.Status == "running"))
+                .OrderByDescending(existing => existing.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
+            if (concurrentRun is null)
+                throw;
+
+            var concurrentEntry = await db.CrawlQueueEntries.AsNoTracking()
+                .Where(queue =>
+                    queue.SiteId == site.Id &&
+                    queue.CrawlRunId == concurrentRun.Id &&
+                    (queue.Status == "pending" || queue.Status == "leased"))
+                .OrderBy(queue => queue.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+
+            return Accepted(new
+            {
+                data = new
+                {
+                    crawlRunId = concurrentRun.Id,
+                    crawlQueueEntryId = concurrentEntry?.Id,
+                    status = concurrentRun.Status,
+                    duplicate = true
+                }
+            });
+        }
 
         return Accepted(new
         {

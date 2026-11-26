@@ -59,6 +59,13 @@ public sealed class CrawlQueueModelTests
                     nameof(CrawlQueueEntry.SiteId),
                     nameof(CrawlQueueEntry.CrawlRunId)
                 }));
+        Assert.DoesNotContain(entity.GetIndexes(), index =>
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[]
+                {
+                    nameof(CrawlQueueEntry.TenantId),
+                    nameof(CrawlQueueEntry.SiteId)
+                }));
 
         var runEntity = model.FindEntityType(typeof(CrawlRun));
         Assert.NotNull(runEntity);

@@ -66,8 +66,13 @@ public sealed class AddCrawlRunHistory : Migration
                 queue.tenant_id,
                 queue.site_id,
                 CASE
-                    WHEN SUM(CASE WHEN queue.status IN (N'pending', N'leased') THEN 1 ELSE 0 END) > 0
+                    WHEN SUM(CASE
+                        WHEN queue.status = N'leased'
+                          OR (queue.status = N'pending' AND queue.started_at IS NOT NULL)
+                        THEN 1 ELSE 0 END) > 0
                         THEN N'running'
+                    WHEN SUM(CASE WHEN queue.status = N'pending' THEN 1 ELSE 0 END) > 0
+                        THEN N'queued'
                     WHEN SUM(CASE WHEN queue.status = N'failed' THEN 1 ELSE 0 END) > 0
                         THEN CASE
                             WHEN SUM(CASE WHEN queue.status = N'completed' THEN 1 ELSE 0 END) > 0
@@ -95,6 +100,9 @@ public sealed class AddCrawlRunHistory : Migration
             INNER JOIN @legacyRuns AS legacy
                 ON legacy.tenant_id = queue.tenant_id
                AND legacy.site_id = queue.site_id;
+
+            ALTER TABLE dbo.crawl_queue
+                ALTER COLUMN crawl_run_id uniqueidentifier NOT NULL;
 
             DROP INDEX UX_crawl_queue_site_url ON dbo.crawl_queue;
 

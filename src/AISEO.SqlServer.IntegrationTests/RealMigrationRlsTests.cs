@@ -440,6 +440,45 @@ public sealed class RealMigrationRlsTests
                 var crossTenantAction = await controller.Compare(
                     siteA, runA.Value, runB!.Value, 1, 50, CancellationToken.None);
                 Assert.IsType<NotFoundObjectResult>(crossTenantAction);
+
+                var issuesController = new CrawlIssuesController(comparisonDb, comparisonTenantContext);
+                var inventoryAction = await issuesController.List(
+                    siteA, nextRunId, 1, 50, null, null, null, CancellationToken.None);
+                var inventoryOk = Assert.IsType<OkObjectResult>(inventoryAction);
+                var inventoryPayload = JsonSerializer.SerializeToElement(
+                    inventoryOk.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var inventoryData = inventoryPayload.GetProperty("data");
+                var inventorySummary = inventoryData.GetProperty("summary");
+
+                Assert.Equal(2, inventorySummary.GetProperty("issueOccurrences").GetInt64());
+                Assert.Equal(2, inventorySummary.GetProperty("distinctIssueTypes").GetInt64());
+                Assert.Equal(1, inventorySummary.GetProperty("affectedPages").GetInt64());
+                Assert.Equal(2, inventoryData.GetProperty("items").GetArrayLength());
+
+                var filteredInventoryAction = await issuesController.List(
+                    siteA, nextRunId, 1, 50, 2, 3, "H1_MISSING", CancellationToken.None);
+                var filteredInventoryOk = Assert.IsType<OkObjectResult>(filteredInventoryAction);
+                var filteredInventory = JsonSerializer.SerializeToElement(
+                    filteredInventoryOk.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var filteredItems = filteredInventory.GetProperty("data").GetProperty("items");
+                Assert.Single(filteredItems.EnumerateArray());
+                Assert.Equal("H1_MISSING", filteredItems[0].GetProperty("code").GetString());
+
+                var secondInventoryPageAction = await issuesController.List(
+                    siteA, nextRunId, 2, 1, null, null, null, CancellationToken.None);
+                var secondInventoryOk = Assert.IsType<OkObjectResult>(secondInventoryPageAction);
+                var secondInventory = JsonSerializer.SerializeToElement(
+                    secondInventoryOk.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                Assert.Equal(2, secondInventory.GetProperty("data").GetProperty("totalPages").GetInt64());
+                Assert.Single(secondInventory.GetProperty("data").GetProperty("items").EnumerateArray());
+
+                var invalidSeverityAction = await issuesController.List(
+                    siteA, nextRunId, 1, 50, 5, null, null, CancellationToken.None);
+                Assert.IsType<BadRequestObjectResult>(invalidSeverityAction);
+
+                var crossTenantInventoryAction = await issuesController.List(
+                    siteA, runB.Value, 1, 50, null, null, null, CancellationToken.None);
+                Assert.IsType<NotFoundObjectResult>(crossTenantInventoryAction);
             }
 
 

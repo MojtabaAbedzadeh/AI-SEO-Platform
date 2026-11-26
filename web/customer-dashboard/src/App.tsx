@@ -319,7 +319,9 @@ export default function App() {
       !siteId ||
       !comparisonFromRunId ||
       !comparisonToRunId ||
-      comparisonFromRunId === comparisonToRunId
+      comparisonFromRunId === comparisonToRunId ||
+      !runs.some((run) => run.id === comparisonFromRunId) ||
+      !runs.some((run) => run.id === comparisonToRunId)
     ) {
       setComparisonResult(null);
       setBusyComparison(false);
@@ -344,7 +346,7 @@ export default function App() {
     return () => { live = false; };
   }, [
     tab, session?.accessToken, session?.activeTenantId, siteId,
-    comparisonFromRunId, comparisonToRunId, comparisonPage, refresh
+    comparisonFromRunId, comparisonToRunId, comparisonPage, runs, refresh
   ]);
 
   useEffect(() => {

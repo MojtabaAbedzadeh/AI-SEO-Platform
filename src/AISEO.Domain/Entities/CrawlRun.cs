@@ -1,7 +1,7 @@
 namespace AISEO.Domain.Entities;
 
 /// <summary>
-/// A single, immutable crawl execution for one tenant-owned site.
+/// A durable crawl execution for one tenant-owned site.
 /// Queue items and page results are scoped to this run.
 /// </summary>
 public sealed class CrawlRun

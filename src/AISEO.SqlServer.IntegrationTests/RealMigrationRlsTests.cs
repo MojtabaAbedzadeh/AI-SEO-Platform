@@ -368,12 +368,14 @@ public sealed class RealMigrationRlsTests
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_alternate_languages;"));
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.crawl_page_structured_data;"));
 
-            // The downgrade must refuse to collapse repeated URLs from distinct runs.
-            await SetTenantAsync(connection, tenantA);
+            // The migration connection has no ambient tenant context. The downgrade
+            // guard must enumerate tenants itself and return its explicit safety error.
+            await ClearTenantAsync(connection);
             await using (var blockedDowngradeDb = new AppDbContext(options, new TenantContext()))
             {
-                await Assert.ThrowsAsync<SqlException>(() =>
+                var downgradeException = await Assert.ThrowsAsync<SqlException>(() =>
                     blockedDowngradeDb.Database.MigrateAsync("20261124180000_AddSeoScoringResults"));
+                Assert.Equal(51000, downgradeException.Number);
             }
 
             // Remove only the extra test run so the later full downgrade can proceed.

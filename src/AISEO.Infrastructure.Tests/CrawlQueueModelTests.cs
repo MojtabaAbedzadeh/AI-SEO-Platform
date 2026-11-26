@@ -27,6 +27,7 @@ public sealed class CrawlQueueModelTests
                 .SequenceEqual(new[]
                 {
                     nameof(CrawlQueueEntry.SiteId),
+                    nameof(CrawlQueueEntry.CrawlRunId),
                     nameof(CrawlQueueEntry.NormalizedUrl)
                 }) && index.IsUnique);
         Assert.Contains(entity.GetIndexes(), index =>

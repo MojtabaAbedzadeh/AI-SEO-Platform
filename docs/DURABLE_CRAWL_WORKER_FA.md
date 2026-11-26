@@ -9,11 +9,16 @@ The worker consumes `dbo.crawl_queue` directly from SQL Server. It does not use 
 - Open a SQL connection, set `SESSION_CONTEXT(N'tenant_id')`, and claim one eligible row using `UPDLOCK`, `READPAST` and `ROWLOCK`.
 - Claims include pending rows whose `available_at` has arrived and leased rows whose lease has expired.
 - Every claim receives a random lease token and an expiry. Completion and retry updates require the same token, preventing a stale worker from overwriting a newer claim.
+- Mark the associated crawl run as running and record its start time.
 - Clear SQL session context before closing the connection. If cleanup fails, clear the SqlClient pool.
 - Fetch using the pinned, DNS-validated crawler HTTP transport and parse HTML using the existing parser.
-- Persist structured page signals and the full parser result JSON to `dbo.crawl_page_results`.
-- Enqueue same-origin, non-nofollow links up to configured depth and page-count limits.
+- Persist the page result and SEO score for the queue item.
+- Replace normalized child snapshots for headings, links, images, alternate languages and JSON-LD inside a SQL transaction.
+- Enqueue same-origin, non-nofollow links into the same crawl run up to configured depth and page-count limits.
 - Retry transient failures with exponential backoff, capped at 15 minutes. Non-retryable HTTP 4xx and unsafe-target rejections are terminal.
+- When no pending or leased queue items remain, finalize the run as completed, completed-with-errors or failed.
+
+Each new crawl run has its own queue rows and page results. Re-crawling the same normalized URL therefore does not overwrite the previous run's page snapshot.
 
 ## Configuration
 
@@ -31,15 +36,20 @@ Set the same SQL Server connection string used by the API under `ConnectionStrin
 }
 ```
 
-The worker's HTTP transport defaults to a 30-second request timeout, below the default 120-second lease. Long-running fetches are not heartbeat-renewed yet.
+The HTTP transport defaults to a 30-second request timeout, below the default 120-second lease. Long-running fetches are not heartbeat-renewed yet. The page-count limit is enforced within each crawl run.
 
-## Page result storage
+## Storage and history
 
-The `crawl_page_results` table is currently managed by a SQL-only EF migration and written through parameterized SQL. It is intentionally not mapped as an EF entity in this first worker slice. The table has a unique result per queue entry and the same tenant RLS filter/block predicates as the other tenant-owned tables.
+- `crawl_page_results` is managed by a SQL-only EF migration and written through parameterized SQL. It has one current result per queue item.
+- Normalized child tables are also SQL-managed and carry tenant ownership with composite foreign keys to the parent result.
+- `crawl_runs` is mapped as an EF entity and has a filtered unique index preventing concurrent active runs for the same site.
+- SQL Server RLS protects the run table and every other tenant-owned crawl table.
+
+The API exposes run summaries at `GET /api/v1/sites/{siteId}/crawls`. Page results can be filtered by `crawlRunId`.
 
 ## Current boundaries
 
-This first worker slice processes one item per active tenant per poll cycle. It persists parsed page signals and JSON, but it does not yet persist normalized child tables for headings, links, images, alternate languages or JSON-LD. Robots.txt, sitemap discovery, per-host throttling, lease renewal, parallel worker limits and operator-facing crawl progress APIs remain follow-up work.
+The worker processes one item per active tenant per poll cycle. Robots.txt, sitemap discovery, per-host throttling, lease renewal, configurable parallel worker limits and page-by-page comparison between historical runs remain follow-up work. The current dashboard shows run-level averages but does not yet calculate SEO score deltas or content changes across runs.
 
 Run:
 
@@ -48,4 +58,4 @@ dotnet build src/AISEO.Worker/AISEO.Worker.csproj --configuration Release
 dotnet test src/AISEO.SqlServer.IntegrationTests/AISEO.SqlServer.IntegrationTests.csproj --configuration Release
 ```
 
-Use only a disposable SQL Server instance for integration tests. Never run the migration test against production.
+Use only a disposable SQL Server instance for integration tests. Never run migration tests against production.

@@ -186,18 +186,61 @@ public sealed class AddCrawlRunHistory : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
-            -- Do not silently discard history. A downgrade is only possible while
-            -- each site still has at most one queue row for any normalized URL.
-            IF EXISTS
-            (
-                SELECT 1
-                FROM dbo.crawl_queue
-                GROUP BY site_id, normalized_url
-                HAVING COUNT_BIG(*) > 1
-            )
-            BEGIN
-                ;THROW 51000, 'Cannot downgrade crawl history while repeated crawl-run queue rows exist.', 1;
-            END;
+            -- Do not silently discard history. RLS hides queue rows when the
+            -- migration connection has no tenant context, so inspect each tenant
+            -- under its own SESSION_CONTEXT rather than relying on an ambient one.
+            DECLARE @tenantId uniqueidentifier;
+            DECLARE @hasRepeatedUrls bit = 0;
+            DECLARE tenant_cursor CURSOR LOCAL FAST_FORWARD FOR
+                SELECT id
+                FROM dbo.tenants
+                ORDER BY id;
+
+            BEGIN TRY
+                OPEN tenant_cursor;
+                FETCH NEXT FROM tenant_cursor INTO @tenantId;
+
+                WHILE @@FETCH_STATUS = 0 AND @hasRepeatedUrls = 0
+                BEGIN
+                    EXEC sys.sp_set_session_context
+                        @key = N'tenant_id',
+                        @value = @tenantId;
+
+                    IF EXISTS
+                    (
+                        SELECT 1
+                        FROM dbo.crawl_queue
+                        GROUP BY site_id, normalized_url
+                        HAVING COUNT_BIG(*) > 1
+                    )
+                        SET @hasRepeatedUrls = 1;
+
+                    FETCH NEXT FROM tenant_cursor INTO @tenantId;
+                END;
+
+                CLOSE tenant_cursor;
+                DEALLOCATE tenant_cursor;
+
+                EXEC sys.sp_set_session_context
+                    @key = N'tenant_id',
+                    @value = NULL;
+
+                IF @hasRepeatedUrls = 1
+                    ;THROW 51000, 'Cannot downgrade crawl history while repeated crawl-run queue rows exist.', 1;
+            END TRY
+            BEGIN CATCH
+                IF CURSOR_STATUS('local', 'tenant_cursor') >= 0
+                    CLOSE tenant_cursor;
+
+                IF CURSOR_STATUS('local', 'tenant_cursor') > -3
+                    DEALLOCATE tenant_cursor;
+
+                EXEC sys.sp_set_session_context
+                    @key = N'tenant_id',
+                    @value = NULL;
+
+                THROW;
+            END CATCH;
 
             EXEC(N'
                 ALTER SECURITY POLICY security.TenantIsolationPolicy

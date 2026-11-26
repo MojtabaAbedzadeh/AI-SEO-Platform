@@ -174,16 +174,6 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                     b.ToTable("crawl_queue", (string)null);
                 });
 
-            modelBuilder.Entity("AISEO.Domain.Entities.CrawlRun", b =>
-                {
-                    b.HasOne("AISEO.Domain.Entities.Site", null)
-                        .WithMany()
-                        .HasForeignKey("TenantId", "SiteId")
-                        .HasPrincipalKey("TenantId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("AISEO.Domain.Entities.License", b =>
                 {
                     b.Property<Guid>("Id")
@@ -628,11 +618,27 @@ namespace AISEO.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("AISEO.Domain.Entities.CrawlQueueEntry", b =>
                 {
+                    b.HasOne("AISEO.Domain.Entities.CrawlRun", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SiteId", "CrawlRunId")
+                        .HasPrincipalKey("TenantId", "SiteId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AISEO.Domain.Entities.Site", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "SiteId")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AISEO.Domain.Entities.CrawlRun", b =>
+                {
+                    b.HasOne("AISEO.Domain.Entities.Site", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SiteId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

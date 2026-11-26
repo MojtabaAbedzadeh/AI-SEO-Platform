@@ -342,13 +342,19 @@ public sealed class RealMigrationRlsTests
                 await repeatedRunInsert.ExecuteNonQueryAsync();
             }
 
-            Assert.Equal(2, await ScalarIntAsync(connection, """
-                SELECT COUNT(DISTINCT crawl_run_id)
-                FROM dbo.crawl_queue
-                WHERE tenant_id = @tenantA
-                  AND site_id = @siteA
-                  AND normalized_url = N'https://a.example/';
-                """.Replace("@tenantA", $"'{tenantA}'").Replace("@siteA", $"'{siteA}'")));
+            await using (var repeatedUrlCount = connection.CreateCommand())
+            {
+                repeatedUrlCount.CommandText = """
+                    SELECT COUNT(DISTINCT crawl_run_id)
+                    FROM dbo.crawl_queue
+                    WHERE tenant_id = @tenantA
+                      AND site_id = @siteA
+                      AND normalized_url = N'https://a.example/';
+                    """;
+                repeatedUrlCount.Parameters.AddWithValue("@tenantA", tenantA);
+                repeatedUrlCount.Parameters.AddWithValue("@siteA", siteA);
+                Assert.Equal(2, Convert.ToInt32(await repeatedUrlCount.ExecuteScalarAsync()));
+            }
 
             await ClearTenantAsync(connection);
             Assert.Equal(0, await ScalarIntAsync(connection, "SELECT COUNT(*) FROM dbo.sites;"));

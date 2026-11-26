@@ -29,6 +29,10 @@ public sealed class AddCrawlRunHistory : Migration
                         (N'queued', N'running', N'completed', N'completed_with_errors', N'failed'))
             );
 
+            CREATE UNIQUE INDEX UX_crawl_runs_one_active_per_site
+                ON dbo.crawl_runs (tenant_id, site_id)
+                WHERE status IN (N'queued', N'running');
+
             CREATE INDEX IX_crawl_runs_tenant_site_created_at
                 ON dbo.crawl_runs (tenant_id, site_id, created_at);
 
@@ -129,6 +133,7 @@ public sealed class AddCrawlRunHistory : Migration
             ALTER TABLE dbo.crawl_queue
                 DROP CONSTRAINT FK_crawl_queue_crawl_runs;
 
+            DROP INDEX UX_crawl_runs_one_active_per_site ON dbo.crawl_runs;
             DROP INDEX IX_crawl_queue_tenant_run_status ON dbo.crawl_queue;
             DROP INDEX UX_crawl_queue_site_run_url ON dbo.crawl_queue;
 

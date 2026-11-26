@@ -644,7 +644,7 @@ public sealed class DurableCrawlWorker(
                     ("@id", Guid.NewGuid(), DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid),
-                    ("@crawlRunId", item.CrawlRunId is Guid runId ? runId : DBNull.Value, DbType.Guid),
+                    ("@crawlRunId", item.CrawlRunId.HasValue ? (object)item.CrawlRunId.Value : DBNull.Value, DbType.Guid),
                     ("@url", target.AbsoluteUri, DbType.String),
                     ("@normalizedUrl", normalizedUrl, DbType.String),
                     ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
@@ -741,7 +741,7 @@ public sealed class DurableCrawlWorker(
                     ("@id", item.Id, DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
                     ("@leaseToken", item.LeaseToken, DbType.String),
-                    ("@crawlRunId", item.CrawlRunId is Guid failedRunId ? failedRunId : DBNull.Value, DbType.Guid),
+                    ("@crawlRunId", item.CrawlRunId.HasValue ? (object)item.CrawlRunId.Value : DBNull.Value, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid));
                 return true;
             },

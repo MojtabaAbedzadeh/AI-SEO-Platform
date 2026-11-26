@@ -199,7 +199,7 @@ public sealed class AppDbContext(
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.TenantId).HasColumnName("tenant_id");
             e.Property(x => x.SiteId).HasColumnName("site_id");
-            e.Property(x => x.CrawlRunId).HasColumnName("crawl_run_id");
+            e.Property(x => x.CrawlRunId).HasColumnName("crawl_run_id").IsRequired();
             e.Property(x => x.Url).HasColumnName("url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.NormalizedUrl).HasColumnName("normalized_url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.DiscoveredFromUrl).HasColumnName("discovered_from_url").HasMaxLength(2048);
@@ -244,6 +244,7 @@ public sealed class AppDbContext(
                 .HasForeignKey(x => new { x.TenantId, x.SiteId, x.CrawlRunId })
                 .HasPrincipalKey(x => new { x.TenantId, x.SiteId, x.Id })
                 .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired()
                 .HasConstraintName("FK_crawl_queue_crawl_runs");
         });
 

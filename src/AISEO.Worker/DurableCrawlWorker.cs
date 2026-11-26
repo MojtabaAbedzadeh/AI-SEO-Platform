@@ -244,7 +244,7 @@ public sealed class DurableCrawlWorker(
                 lease_token = @leaseToken,
                 lease_expires_at = DATEADD(SECOND, @leaseSeconds, SYSUTCDATETIME()),
                 started_at = COALESCE(started_at, SYSUTCDATETIME())
-            OUTPUT inserted.id, inserted.site_id, inserted.url,
+            OUTPUT inserted.id, inserted.site_id, inserted.crawl_run_id, inserted.url,
                    inserted.depth, inserted.attempt_count, inserted.lease_token;
             """;
 
@@ -257,9 +257,33 @@ public sealed class DurableCrawlWorker(
         if (!await reader.ReadAsync(cancellationToken))
             return null;
 
-        return new ClaimedCrawl(
-            reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
-            reader.GetInt32(3), reader.GetInt32(4), reader.GetString(5));
+        var claimed = new ClaimedCrawl(
+            reader.GetGuid(0),
+            reader.GetGuid(1),
+            reader.IsDBNull(2) ? null : reader.GetGuid(2),
+            reader.GetString(3),
+            reader.GetInt32(4),
+            reader.GetInt32(5),
+            reader.GetString(6));
+
+        await reader.DisposeAsync();
+
+        if (claimed.CrawlRunId is Guid crawlRunId)
+        {
+            await ExecuteAsync(connection, """
+                UPDATE dbo.crawl_runs
+                SET status = N'running',
+                    started_at = COALESCE(started_at, SYSUTCDATETIME())
+                WHERE id = @crawlRunId
+                  AND tenant_id = @tenantId
+                  AND status = N'queued';
+                """,
+                cancellationToken,
+                ("@crawlRunId", crawlRunId, DbType.Guid),
+                ("@tenantId", tenantId, DbType.Guid));
+        }
+
+        return claimed;
     }
 
 
@@ -536,7 +560,9 @@ public sealed class DurableCrawlWorker(
             return;
 
         var currentCount = await db.CrawlQueueEntries
-            .CountAsync(entry => entry.SiteId == item.SiteId, cancellationToken);
+            .CountAsync(entry =>
+                entry.SiteId == item.SiteId &&
+                entry.CrawlRunId == item.CrawlRunId, cancellationToken);
         var sourceUri = new Uri(analysis.RequestedUrl);
 
         foreach (var link in analysis.Links)
@@ -553,20 +579,27 @@ public sealed class DurableCrawlWorker(
             {
                 var inserted = await ExecuteAsync(connection, """
                     INSERT dbo.crawl_queue
-                        (id, tenant_id, site_id, url, normalized_url, discovered_from_url,
+                        (id, tenant_id, site_id, crawl_run_id, url, normalized_url, discovered_from_url,
                          depth, status, attempt_count, available_at, created_at)
-                    SELECT @id, @tenantId, @siteId, @url, @normalizedUrl, @sourceUrl,
+                    SELECT @id, @tenantId, @siteId, @crawlRunId, @url, @normalizedUrl, @sourceUrl,
                            @depth, N'pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME()
                     WHERE NOT EXISTS
                     (
                         SELECT 1 FROM dbo.crawl_queue
-                        WHERE site_id = @siteId AND normalized_url = @normalizedUrl
+                        WHERE site_id = @siteId
+                          AND normalized_url = @normalizedUrl
+                          AND
+                          (
+                              crawl_run_id = @crawlRunId
+                              OR (crawl_run_id IS NULL AND @crawlRunId IS NULL)
+                          )
                     );
                     """,
                     cancellationToken,
                     ("@id", Guid.NewGuid(), DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid),
+                    ("@crawlRunId", item.CrawlRunId is Guid runId ? runId : DBNull.Value, DbType.Guid),
                     ("@url", target.AbsoluteUri, DbType.String),
                     ("@normalizedUrl", normalizedUrl, DbType.String),
                     ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
@@ -615,6 +648,34 @@ public sealed class DurableCrawlWorker(
                       AND tenant_id = @tenantId
                       AND status = N'leased'
                       AND lease_token = @leaseToken;
+
+                    IF @@ROWCOUNT = 1 AND @retry = 0 AND @crawlRunId IS NOT NULL
+                    BEGIN
+                        UPDATE dbo.crawl_runs
+                        SET status = CASE
+                                WHEN EXISTS
+                                (
+                                    SELECT 1 FROM dbo.crawl_queue
+                                    WHERE tenant_id = @tenantId
+                                      AND crawl_run_id = @crawlRunId
+                                      AND status = N'failed'
+                                )
+                                THEN N'completed_with_errors'
+                                ELSE N'completed'
+                            END,
+                            completed_at = SYSUTCDATETIME()
+                        WHERE id = @crawlRunId
+                          AND tenant_id = @tenantId
+                          AND site_id = @siteId
+                          AND status IN (N'queued', N'running')
+                          AND NOT EXISTS
+                          (
+                              SELECT 1 FROM dbo.crawl_queue
+                              WHERE tenant_id = @tenantId
+                                AND crawl_run_id = @crawlRunId
+                                AND status IN (N'pending', N'leased')
+                          );
+                    END;
                     """,
                     cancellationToken,
                     ("@status", shouldRetry ? "pending" : "failed", DbType.String),
@@ -624,7 +685,9 @@ public sealed class DurableCrawlWorker(
                     ("@errorMessage", safeMessage, DbType.String),
                     ("@id", item.Id, DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
-                    ("@leaseToken", item.LeaseToken, DbType.String));
+                    ("@leaseToken", item.LeaseToken, DbType.String),
+                    ("@crawlRunId", item.CrawlRunId is Guid failedRunId ? failedRunId : DBNull.Value, DbType.Guid),
+                    ("@siteId", item.SiteId, DbType.Guid));
                 return true;
             },
             cancellationToken);
@@ -764,5 +827,11 @@ public sealed class DurableCrawlWorker(
     }
 
     private sealed record ClaimedCrawl(
-        Guid Id, Guid SiteId, string Url, int Depth, int AttemptCount, string LeaseToken);
+        Guid Id,
+        Guid SiteId,
+        Guid? CrawlRunId,
+        string Url,
+        int Depth,
+        int AttemptCount,
+        string LeaseToken);
 }

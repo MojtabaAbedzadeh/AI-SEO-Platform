@@ -88,6 +88,9 @@ public sealed class AddCrawlRunHistory : Migration
             CREATE UNIQUE INDEX UX_crawl_queue_site_run_url
                 ON dbo.crawl_queue (site_id, crawl_run_id, normalized_url);
 
+            CREATE INDEX IX_crawl_queue_tenant_site_crawl_run
+                ON dbo.crawl_queue (tenant_id, site_id, crawl_run_id);
+
             CREATE INDEX IX_crawl_queue_tenant_run_status
                 ON dbo.crawl_queue (tenant_id, crawl_run_id, status);
 
@@ -135,6 +138,7 @@ public sealed class AddCrawlRunHistory : Migration
 
             DROP INDEX UX_crawl_runs_one_active_per_site ON dbo.crawl_runs;
             DROP INDEX IX_crawl_queue_tenant_run_status ON dbo.crawl_queue;
+            DROP INDEX IX_crawl_queue_tenant_site_crawl_run ON dbo.crawl_queue;
             DROP INDEX UX_crawl_queue_site_run_url ON dbo.crawl_queue;
 
             CREATE UNIQUE INDEX UX_crawl_queue_site_url

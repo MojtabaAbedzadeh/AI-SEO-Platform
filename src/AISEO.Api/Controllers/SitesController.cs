@@ -4,6 +4,7 @@ using AISEO.Domain.Entities;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace AISEO.Api.Controllers;
@@ -169,7 +170,12 @@ public sealed class SitesController(AppDbContext db, TenantContext tenantContext
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (
+            exception.InnerException is SqlException sqlException &&
+            (sqlException.Number is 2601 or 2627) &&
+            sqlException.Message.Contains(
+                "UX_crawl_runs_one_active_per_site",
+                StringComparison.OrdinalIgnoreCase))
         {
             // The filtered unique index is the final guard against concurrent
             // crawl requests for the same site. Return the winning run instead

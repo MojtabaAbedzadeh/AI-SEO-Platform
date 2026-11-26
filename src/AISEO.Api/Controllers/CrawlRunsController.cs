@@ -225,18 +225,18 @@ public sealed class CrawlRunsController(
             paired AS
             (
                 SELECT
-                    COALESCE(previous.normalized_url, current.normalized_url) AS normalized_url,
+                    COALESCE(previous.normalized_url, afterRun.normalized_url) AS normalized_url,
                     previous.requested_url AS from_url,
-                    current.requested_url AS to_url,
+                    afterRun.requested_url AS to_url,
                     previous.title AS from_title,
-                    current.title AS to_title,
+                    afterRun.title AS to_title,
                     previous.seo_score AS from_score,
-                    current.seo_score AS to_score,
+                    afterRun.seo_score AS to_score,
                     previous.seo_coverage_percent AS from_coverage,
-                    current.seo_coverage_percent AS to_coverage
+                    afterRun.seo_coverage_percent AS to_coverage
                 FROM from_pages AS previous
-                FULL OUTER JOIN to_pages AS current
-                    ON current.normalized_url = previous.normalized_url
+                FULL OUTER JOIN to_pages AS afterRun
+                    ON afterRun.normalized_url = previous.normalized_url
             )
             """;
 

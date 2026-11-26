@@ -254,6 +254,13 @@ export default function App() {
   }, [session?.accessToken, session?.activeTenantId, refresh]);
 
   useEffect(() => {
+    setComparisonFromRunId("");
+    setComparisonToRunId("");
+    setComparisonResult(null);
+    setComparisonPage(1);
+  }, [siteId, session?.activeTenantId]);
+
+  useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) {
       setRuns([]);
       setRunTotalPages(0);

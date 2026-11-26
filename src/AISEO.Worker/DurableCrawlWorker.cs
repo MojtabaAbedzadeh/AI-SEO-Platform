@@ -148,11 +148,44 @@ public sealed class DurableCrawlWorker(
                         return true;
                     }
 
-                    await EnqueueDiscoveredLinksAsync(
-                        db, connection, tenantId, item, analysis, cancellationToken);
-
                     await using (var completionTransaction = await connection.BeginTransactionAsync(cancellationToken))
                     {
+                        // Hold the queue row lock until discovered links, item completion,
+                        // and run finalization commit together. This prevents an expired
+                        // worker lease from adding children after another worker completes
+                        // the run.
+                        var ownsLease = await ScalarInTransactionAsync(
+                            connection,
+                            completionTransaction,
+                            """
+                            SELECT CASE WHEN EXISTS
+                            (
+                                SELECT 1
+                                FROM dbo.crawl_queue WITH (UPDLOCK, HOLDLOCK)
+                                WHERE id = @id
+                                  AND tenant_id = @tenantId
+                                  AND status = N'leased'
+                                  AND lease_token = @leaseToken
+                                  AND lease_expires_at > SYSUTCDATETIME()
+                            ) THEN 1 ELSE 0 END;
+                            """,
+                            cancellationToken,
+                            ("@id", item.Id, DbType.Guid),
+                            ("@tenantId", tenantId, DbType.Guid),
+                            ("@leaseToken", item.LeaseToken, DbType.String));
+
+                        if (Convert.ToInt32(ownsLease) != 1)
+                        {
+                            await completionTransaction.RollbackAsync(cancellationToken);
+                            logger.LogWarning(
+                                "Lease expired or was replaced before completing crawl item {QueueId}; discovered links were not enqueued.",
+                                item.Id);
+                            return true;
+                        }
+
+                        await EnqueueDiscoveredLinksAsync(
+                            connection, completionTransaction, tenantId, item, analysis, cancellationToken);
+
                         var updated = await ExecuteInTransactionAsync(connection, completionTransaction, """
                             UPDATE dbo.crawl_queue
                             SET status = N'completed',
@@ -193,7 +226,6 @@ public sealed class DurableCrawlWorker(
                             ("@siteId", item.SiteId, DbType.Guid),
                             ("@tenantId", tenantId, DbType.Guid));
 
-                        if (item.CrawlRunId is Guid completedRunId)
                         {
                             await ExecuteInTransactionAsync(connection, completionTransaction, """
                                 UPDATE dbo.crawl_runs
@@ -233,7 +265,7 @@ public sealed class DurableCrawlWorker(
                                 """,
                                 cancellationToken,
                                 ("@tenantId", tenantId, DbType.Guid),
-                                ("@crawlRunId", completedRunId, DbType.Guid),
+                                ("@crawlRunId", item.CrawlRunId, DbType.Guid),
                                 ("@siteId", item.SiteId, DbType.Guid));
                         }
 
@@ -306,14 +338,13 @@ public sealed class DurableCrawlWorker(
             claimed = new ClaimedCrawl(
                 reader.GetGuid(0),
                 reader.GetGuid(1),
-                reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                reader.GetGuid(2),
                 reader.GetString(3),
                 reader.GetInt32(4),
                 reader.GetInt32(5),
                 reader.GetString(6));
         }
 
-        if (claimed.CrawlRunId is Guid crawlRunId)
         {
             await ExecuteAsync(connection, """
                 UPDATE dbo.crawl_runs
@@ -324,7 +355,7 @@ public sealed class DurableCrawlWorker(
                   AND status IN (N'queued', N'running');
                 """,
                 cancellationToken,
-                ("@crawlRunId", crawlRunId, DbType.Guid),
+                ("@crawlRunId", claimed.CrawlRunId, DbType.Guid),
                 ("@tenantId", tenantId, DbType.Guid));
         }
 
@@ -594,8 +625,8 @@ public sealed class DurableCrawlWorker(
     }
 
     private async Task EnqueueDiscoveredLinksAsync(
-        AppDbContext db,
         System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
         Guid tenantId,
         ClaimedCrawl item,
         HtmlPageAnalysis analysis,
@@ -604,10 +635,21 @@ public sealed class DurableCrawlWorker(
         if (item.Depth >= _options.MaxDepth)
             return;
 
-        var currentCount = await db.CrawlQueueEntries
-            .CountAsync(entry =>
-                entry.SiteId == item.SiteId &&
-                entry.CrawlRunId == item.CrawlRunId, cancellationToken);
+        var count = await ScalarInTransactionAsync(
+            connection,
+            transaction,
+            """
+            SELECT COUNT_BIG(*)
+            FROM dbo.crawl_queue
+            WHERE tenant_id = @tenantId
+              AND site_id = @siteId
+              AND crawl_run_id = @crawlRunId;
+            """,
+            cancellationToken,
+            ("@tenantId", tenantId, DbType.Guid),
+            ("@siteId", item.SiteId, DbType.Guid),
+            ("@crawlRunId", item.CrawlRunId, DbType.Guid));
+        var currentCount = Convert.ToInt64(count);
         var sourceUri = new Uri(analysis.RequestedUrl);
 
         foreach (var link in analysis.Links)
@@ -622,7 +664,7 @@ public sealed class DurableCrawlWorker(
             var normalizedUrl = NormalizeUrl(target);
             try
             {
-                var inserted = await ExecuteAsync(connection, """
+                var inserted = await ExecuteInTransactionAsync(connection, transaction, """
                     INSERT dbo.crawl_queue
                         (id, tenant_id, site_id, crawl_run_id, url, normalized_url, discovered_from_url,
                          depth, status, attempt_count, available_at, created_at)
@@ -633,19 +675,15 @@ public sealed class DurableCrawlWorker(
                         SELECT 1 FROM dbo.crawl_queue
                         WHERE tenant_id = @tenantId
                           AND site_id = @siteId
+                          AND crawl_run_id = @crawlRunId
                           AND normalized_url = @normalizedUrl
-                          AND
-                          (
-                              crawl_run_id = @crawlRunId
-                              OR (crawl_run_id IS NULL AND @crawlRunId IS NULL)
-                          )
                     );
                     """,
                     cancellationToken,
                     ("@id", Guid.NewGuid(), DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid),
-                    ("@crawlRunId", item.CrawlRunId.HasValue ? (object)item.CrawlRunId.Value : DBNull.Value, DbType.Guid),
+                    ("@crawlRunId", item.CrawlRunId, DbType.Guid),
                     ("@url", target.AbsoluteUri, DbType.String),
                     ("@normalizedUrl", normalizedUrl, DbType.String),
                     ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
@@ -743,7 +781,7 @@ public sealed class DurableCrawlWorker(
                     ("@id", item.Id, DbType.Guid),
                     ("@tenantId", tenantId, DbType.Guid),
                     ("@leaseToken", item.LeaseToken, DbType.String),
-                    ("@crawlRunId", item.CrawlRunId.HasValue ? (object)item.CrawlRunId.Value : DBNull.Value, DbType.Guid),
+                    ("@crawlRunId", item.CrawlRunId, DbType.Guid),
                     ("@siteId", item.SiteId, DbType.Guid));
                 await failureTransaction.CommitAsync(cancellationToken);
                 return true;
@@ -887,7 +925,7 @@ public sealed class DurableCrawlWorker(
     private sealed record ClaimedCrawl(
         Guid Id,
         Guid SiteId,
-        Guid? CrawlRunId,
+        Guid CrawlRunId,
         string Url,
         int Depth,
         int AttemptCount,

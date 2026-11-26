@@ -133,7 +133,8 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(2048)")
                         .HasColumnName("normalized_url");
 
-                    b.Property<Guid?>("CrawlRunId")
+                    b.Property<Guid>("CrawlRunId")
+                        .IsRequired()
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("crawl_run_id");
 
@@ -633,6 +634,7 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .HasForeignKey("TenantId", "SiteId", "CrawlRunId")
                         .HasPrincipalKey("TenantId", "SiteId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
                         .HasConstraintName("FK_crawl_queue_crawl_runs");
 
                     b.HasOne("AISEO.Domain.Entities.Site", null)

@@ -164,6 +164,11 @@ public sealed class AppDbContext(
             e.HasAlternateKey(x => new { x.TenantId, x.SiteId, x.Id })
                 .HasName("AK_crawl_runs_tenant_site_id");
 
+            e.HasIndex(x => new { x.TenantId, x.SiteId })
+                .IsUnique()
+                .HasFilter("[status] IN (N'queued', N'running')")
+                .HasDatabaseName("UX_crawl_runs_one_active_per_site");
+
             e.HasIndex(x => new { x.TenantId, x.SiteId, x.CreatedAt })
                 .HasDatabaseName("IX_crawl_runs_tenant_site_created_at");
 

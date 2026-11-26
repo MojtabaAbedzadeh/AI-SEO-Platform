@@ -635,6 +635,26 @@ public sealed class DurableCrawlWorker(
         if (item.Depth >= _options.MaxDepth)
             return;
 
+        // Serialize frontier expansion per run across worker processes so the
+        // per-run page limit is enforced against the latest committed queue size.
+        var lockResult = await ScalarInTransactionAsync(
+            connection,
+            transaction,
+            """
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock
+                @Resource = @resource,
+                @LockMode = N'Exclusive',
+                @LockOwner = N'Transaction',
+                @LockTimeout = 10000;
+            SELECT @result;
+            """,
+            cancellationToken,
+            ("@resource", $"crawl-run:{tenantId:N}:{item.CrawlRunId:N}", DbType.String));
+
+        if (Convert.ToInt32(lockResult) < 0)
+            throw new TimeoutException($"Could not acquire the crawl frontier lock for run {item.CrawlRunId}.");
+
         var count = await ScalarInTransactionAsync(
             connection,
             transaction,

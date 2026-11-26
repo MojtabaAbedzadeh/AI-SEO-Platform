@@ -216,6 +216,9 @@ public sealed class AppDbContext(
                 .IsUnique()
                 .HasDatabaseName("UX_crawl_queue_site_run_url");
 
+            e.HasIndex(x => new { x.TenantId, x.SiteId, x.CrawlRunId })
+                .HasDatabaseName("IX_crawl_queue_tenant_site_crawl_run");
+
             e.HasIndex(x => new { x.TenantId, x.CrawlRunId, x.Status })
                 .HasDatabaseName("IX_crawl_queue_tenant_run_status");
             e.HasIndex(x => new { x.TenantId, x.Status, x.AvailableAt })

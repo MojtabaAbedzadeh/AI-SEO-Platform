@@ -122,7 +122,9 @@ public sealed class AddCrawlRunHistory : Migration
                 GROUP BY site_id, normalized_url
                 HAVING COUNT_BIG(*) > 1
             )
-                THROW 51000, 'Cannot downgrade crawl history while repeated crawl-run queue rows exist.', 1;
+            BEGIN
+                ;THROW 51000, 'Cannot downgrade crawl history while repeated crawl-run queue rows exist.', 1;
+            END;
 
             EXEC(N'
                 ALTER SECURITY POLICY security.TenantIsolationPolicy

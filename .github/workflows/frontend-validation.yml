@@ -7,12 +7,14 @@ on:
       - feature/customer-dashboard-foundation
       - feature/crawl-history
       - feature/crawl-run-comparison
+      - feature/crawl-issue-comparison
       - main
   push:
     branches:
       - feature/customer-dashboard-foundation
       - feature/crawl-history
       - feature/crawl-run-comparison
+      - feature/crawl-issue-comparison
 
 permissions:
   contents: read

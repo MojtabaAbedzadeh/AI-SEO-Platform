@@ -226,7 +226,9 @@ public sealed class AddCrawlRunHistory : Migration
                     @value = NULL;
 
                 IF @hasRepeatedUrls = 1
+                BEGIN
                     ;THROW 51000, 'Cannot downgrade crawl history while repeated crawl-run queue rows exist.', 1;
+                END;
             END TRY
             BEGIN CATCH
                 IF CURSOR_STATUS('local', 'tenant_cursor') >= 0

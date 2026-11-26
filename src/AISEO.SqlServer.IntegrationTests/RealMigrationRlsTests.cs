@@ -185,7 +185,7 @@ public sealed class RealMigrationRlsTests
                     INSERT dbo.crawl_runs
                         (id, tenant_id, site_id, status, created_at)
                     VALUES
-                        (@id, @tenantB, @siteB, N'queued', SYSUTCDATETIME());
+                        (@id, @tenantB, @siteB, N'completed', SYSUTCDATETIME());
                     """;
                 crossTenantRunInsert.Parameters.AddWithValue("@id", Guid.NewGuid());
                 crossTenantRunInsert.Parameters.AddWithValue("@tenantB", tenantB);

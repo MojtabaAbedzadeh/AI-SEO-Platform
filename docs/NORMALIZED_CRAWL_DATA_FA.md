@@ -21,7 +21,9 @@ The page result ID remains stable across retries and later re-crawls of the same
 
 ## Scope and history
 
-This schema keeps the latest result for each queue entry. It does not yet provide a separate crawl-run/history model. Historical comparisons across independent crawl runs will require a future crawl-run entity and a run-scoped page result key.
+Each queue entry belongs to a crawl run. A new run creates new queue entries, so the latest page result for each queue entry remains a stable snapshot for that execution and does not overwrite the same URL's result from a previous run. The crawl-run history API exposes run-level counts and average SEO scores.
+
+The current API does not yet calculate page-by-page differences or historical SEO trend deltas. Those comparisons can be added on top of the run-scoped page results without changing the existing snapshots.
 
 The migration uses SQL statements and does not add EF entity mappings, so the EF model snapshot is intentionally unchanged.
 

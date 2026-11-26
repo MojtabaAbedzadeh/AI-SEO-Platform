@@ -45,6 +45,7 @@ public sealed class CrawlPageResultsController(
         Guid siteId,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 25,
+        [FromQuery] Guid? crawlRunId = null,
         CancellationToken cancellationToken = default)
     {
         if (page < 1)
@@ -62,6 +63,24 @@ public sealed class CrawlPageResultsController(
         if (!siteExists)
             return NotFound(new { error = new { code = "SITE_NOT_FOUND", message = "The requested site was not found." } });
 
+        Guid? effectiveRunId = crawlRunId;
+        if (effectiveRunId.HasValue)
+        {
+            var runExists = await db.CrawlRuns.AsNoTracking()
+                .AnyAsync(run => run.Id == effectiveRunId.Value && run.SiteId == siteId, cancellationToken);
+            if (!runExists)
+                return NotFound(new { error = new { code = "CRAWL_RUN_NOT_FOUND", message = "The requested crawl run was not found." } });
+        }
+        else
+        {
+            effectiveRunId = await db.CrawlRuns.AsNoTracking()
+                .Where(run => run.SiteId == siteId)
+                .OrderByDescending(run => run.CreatedAt)
+                .ThenByDescending(run => run.Id)
+                .Select(run => (Guid?)run.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         var connection = db.Database.GetDbConnection();
         if (connection.State != ConnectionState.Open)
             throw new InvalidOperationException("Tenant-scoped SQL connection is not open.");
@@ -71,11 +90,18 @@ public sealed class CrawlPageResultsController(
         {
             countCommand.CommandText = """
                 SELECT COUNT_BIG(*)
-                FROM dbo.crawl_page_results
-                WHERE tenant_id = @tenantId AND site_id = @siteId;
+                FROM dbo.crawl_page_results AS result
+                INNER JOIN dbo.crawl_queue AS queue
+                    ON queue.id = result.crawl_queue_id
+                   AND queue.tenant_id = result.tenant_id
+                   AND queue.site_id = result.site_id
+                WHERE result.tenant_id = @tenantId
+                  AND result.site_id = @siteId
+                  AND queue.crawl_run_id = @crawlRunId;
                 """;
             AddParameter(countCommand, "@tenantId", tenantId, DbType.Guid);
             AddParameter(countCommand, "@siteId", siteId, DbType.Guid);
+            AddParameter(countCommand, "@crawlRunId", effectiveRunId.HasValue ? effectiveRunId.Value : DBNull.Value, DbType.Guid);
             totalCount = Convert.ToInt64(await countCommand.ExecuteScalarAsync(cancellationToken));
         }
 
@@ -100,14 +126,21 @@ public sealed class CrawlPageResultsController(
                     seo_scoring_version,
                     seo_score_json,
                     crawled_at
-                FROM dbo.crawl_page_results
-                WHERE tenant_id = @tenantId AND site_id = @siteId
-                ORDER BY crawled_at DESC, id DESC
+                FROM dbo.crawl_page_results AS result
+                INNER JOIN dbo.crawl_queue AS queue
+                    ON queue.id = result.crawl_queue_id
+                   AND queue.tenant_id = result.tenant_id
+                   AND queue.site_id = result.site_id
+                WHERE result.tenant_id = @tenantId
+                  AND result.site_id = @siteId
+                  AND queue.crawl_run_id = @crawlRunId
+                ORDER BY result.crawled_at DESC, result.id DESC
                 OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
                 """;
 
             AddParameter(command, "@tenantId", tenantId, DbType.Guid);
             AddParameter(command, "@siteId", siteId, DbType.Guid);
+            AddParameter(command, "@crawlRunId", effectiveRunId.HasValue ? effectiveRunId.Value : DBNull.Value, DbType.Guid);
             AddParameter(command, "@offset", offset, DbType.Int64);
             AddParameter(command, "@pageSize", pageSize, DbType.Int32);
 
@@ -137,6 +170,7 @@ public sealed class CrawlPageResultsController(
             data = new
             {
                 siteId,
+                crawlRunId = effectiveRunId,
                 page,
                 pageSize,
                 totalCount,

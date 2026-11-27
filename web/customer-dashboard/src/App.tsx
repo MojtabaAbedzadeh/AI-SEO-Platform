@@ -471,7 +471,7 @@ export default function App() {
               <Metric icon={<Globe2 size={19} />} label="وب‌سایت‌های ثبت‌شده" value={sites.length.toLocaleString("fa-IR")} note="در فضای کاری شما" color="blue" />
               <Metric icon={<Activity size={19} />} label="صفحات ذخیره‌شده" value={(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} note={selectedSite?.name ?? "سایت انتخاب‌شده"} color="violet" />
               <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "صفحات موفق دارای امتیاز در اجرای انتخاب‌شده"} color="green" />
-              <Metric icon={<AlertCircle size={19} />} label="رخدادهای ثبت‌شده" value={overviewIssueSummary ? overviewIssueSummary.issueOccurrences.toLocaleString("fa-IR") : busyOverviewIssues ? "…" : "—"} note={overviewIssueSummary ? overviewIssueSummary.affectedPages.toLocaleString("fa-IR") + " صفحه درگیر · " + overviewIssueSummary.distinctIssueTypes.toLocaleString("fa-IR") + " نوع مشکل" : busyOverviewIssues ? "در حال دریافت آمار اجرا..." : "برای این اجرا داده‌ای ثبت نشده"} color="orange" />
+              <Metric icon={<AlertCircle size={19} />} label="رخدادهای ثبت‌شده" value={overviewIssueSummary ? overviewIssueSummary.issueOccurrences.toLocaleString("fa-IR") : busyOverviewIssues ? "…" : "—"} note={overviewIssueSummary ? overviewIssueSummary.affectedPages.toLocaleString("fa-IR") + " صفحه درگیر · " + overviewIssueSummary.distinctIssueTypes.toLocaleString("fa-IR") + " نوع مشکل" : busyOverviewIssues ? "در حال دریافت آمار اجرا..." : selectedRunId ? "برای این اجرا داده‌ای ثبت نشده" : "هنوز اجرایی ثبت نشده"} color="orange" />
             </section>
             <section className="columns">
               <div className="panel">

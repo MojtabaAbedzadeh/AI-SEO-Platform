@@ -107,6 +107,7 @@ export interface CrawlRun {
   successfulPages: number;
   failedPages: number;
   averageSeoScore: number | null;
+  averageCoveragePercent: number | null;
 }
 export interface CrawlRunList {
   siteId: string;

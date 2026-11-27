@@ -308,6 +308,7 @@ export default function App() {
     }
 
     let live = true;
+    setOverviewIssueSummary(null);
     setBusyOverviewIssues(true);
     listCrawlIssues(session, siteId, selectedRunId, 1).then((result) => {
       if (live) setOverviewIssueSummary(result.summary);
@@ -469,8 +470,8 @@ export default function App() {
             <section className="metrics">
               <Metric icon={<Globe2 size={19} />} label="وب‌سایت‌های ثبت‌شده" value={sites.length.toLocaleString("fa-IR")} note="در فضای کاری شما" color="blue" />
               <Metric icon={<Activity size={19} />} label="صفحات ذخیره‌شده" value={(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} note={selectedSite?.name ?? "سایت انتخاب‌شده"} color="violet" />
-              <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "تمام صفحات موفق اجرای انتخاب‌شده"} color="green" />
-              <Metric icon={<AlertCircle size={19} />} label="رخدادهای ثبت‌شده" value={overviewIssueSummary ? overviewIssueSummary.issueOccurrences.toLocaleString("fa-IR") : busyOverviewIssues ? "…" : "—"} note={overviewIssueSummary ? overviewIssueSummary.affectedPages.toLocaleString("fa-IR") + " صفحه درگیر" : busyOverviewIssues ? "در حال دریافت آمار اجرا..." : "برای این اجرا داده‌ای ثبت نشده"} color="orange" />
+              <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "صفحات موفق دارای امتیاز در اجرای انتخاب‌شده"} color="green" />
+              <Metric icon={<AlertCircle size={19} />} label="رخدادهای ثبت‌شده" value={overviewIssueSummary ? overviewIssueSummary.issueOccurrences.toLocaleString("fa-IR") : busyOverviewIssues ? "…" : "—"} note={overviewIssueSummary ? overviewIssueSummary.affectedPages.toLocaleString("fa-IR") + " صفحه درگیر · " + overviewIssueSummary.distinctIssueTypes.toLocaleString("fa-IR") + " نوع مشکل" : busyOverviewIssues ? "در حال دریافت آمار اجرا..." : "برای این اجرا داده‌ای ثبت نشده"} color="orange" />
             </section>
             <section className="columns">
               <div className="panel">
@@ -484,7 +485,7 @@ export default function App() {
                   </select>}
                   {selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}
                 </div>
-                <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین از تمام صفحات موفق اجرای انتخاب‌شده محاسبه شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
+                <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین از صفحات موفق دارای امتیاز در اجرای انتخاب‌شده محاسبه شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
                 <div className="panel-actions"><button className="primary" disabled={!selectedSite || busyCrawl === selectedSite.id} onClick={() => selectedSite && requestCrawl(selectedSite.id)}>{busyCrawl === selectedSite?.id ? <RefreshCw className="spin" size={15} /> : <Zap size={15} />} شروع خزش سایت</button><button className="link-button" onClick={() => setTab("pages")}>مشاهده صفحات <ArrowDownLeft size={15} /></button></div>
               </div>
               <div className="panel">

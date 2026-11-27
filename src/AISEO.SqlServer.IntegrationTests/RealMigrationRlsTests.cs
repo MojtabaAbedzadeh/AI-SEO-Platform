@@ -406,6 +406,8 @@ public sealed class RealMigrationRlsTests
                 var latestHistory = historyItems.EnumerateArray().Single(item =>
                     item.GetProperty("id").GetGuid() == nextRunId);
 
+                // A migrated legacy queue may remain pending while its persisted page result is valid.
+                // Run-level averages must therefore use page-result rows, not the queue status.
                 Assert.Equal(87.50m, baselineHistory.GetProperty("averageSeoScore").GetDecimal());
                 Assert.Equal(70m, baselineHistory.GetProperty("averageCoveragePercent").GetDecimal());
                 Assert.Equal(92.50m, latestHistory.GetProperty("averageSeoScore").GetDecimal());

@@ -110,7 +110,7 @@ public sealed class CrawlRunsController(
                     COALESCE(SUM(CASE WHEN queue.status = N'completed' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS successful_pages,
                     COALESCE(SUM(CASE WHEN queue.status = N'failed' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS failed_pages,
                     AVG(CASE WHEN queue.status = N'completed' THEN page.seo_score END) AS average_seo_score,
-                    AVG(CASE WHEN queue.status = N'completed' THEN page.seo_coverage_percent END) AS average_coverage_percent
+                    AVG(CASE WHEN queue.status = N'completed' THEN CONVERT(decimal(9, 2), page.seo_coverage_percent) END) AS average_coverage_percent
                 FROM dbo.crawl_runs AS run
                 LEFT JOIN dbo.crawl_queue AS queue
                     ON queue.tenant_id = run.tenant_id

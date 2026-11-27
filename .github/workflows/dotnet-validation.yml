@@ -21,6 +21,7 @@ on:
       - feature/crawl-history
       - feature/crawl-run-comparison
       - feature/crawl-issue-comparison
+      - feature/site-issue-inventory
   push:
     branches:
       - main
@@ -37,6 +38,7 @@ on:
       - feature/crawl-run-comparison
       - feature/crawl-issue-comparison
       - feature/site-issue-inventory
+      - feature/site-overview-analytics
 
 permissions:
   contents: read

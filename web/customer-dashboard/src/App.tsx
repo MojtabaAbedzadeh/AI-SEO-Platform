@@ -879,10 +879,21 @@ function DetailModal({ data, close }: { data: PageDetail; close: () => void }) {
 
       <h4>تصاویر ({(data.images?.totalCount ?? 0).toLocaleString("fa-IR")})</h4>
       {images.length ? <div className="detail-collection">
-        {images.map((image, index) => <div className="detail-row detail-image" key={image.url + index}>
-          <span className={image.hasAltAttribute && image.altText.trim() ? "alt-ok" : "alt-missing"}>{image.hasAltAttribute && image.altText.trim() ? "Alt دارد" : "Alt ناقص"}</span>
-          <div><b>{image.altText || "بدون متن جایگزین"}</b><a href={image.url} target="_blank" rel="noreferrer" dir="ltr">{image.url}</a></div>
-        </div>)}
+        {images.map((image, index) => {
+          const hasAltText = image.altText.trim().length > 0;
+          const altClass = !image.hasAltAttribute ? "alt-missing" : hasAltText ? "alt-ok" : "alt-empty";
+          const altLabel = !image.hasAltAttribute ? "Alt ندارد" : hasAltText ? "Alt دارد" : "Alt خالی";
+          const altDescription = hasAltText
+            ? image.altText
+            : image.hasAltAttribute
+              ? 'alt="" · برای تصویر تزئینی معتبر است'
+              : "ویژگی alt در HTML تعریف نشده است";
+
+          return <div className="detail-row detail-image" key={image.url + index}>
+            <span className={altClass}>{altLabel}</span>
+            <div><b>{altDescription}</b><a href={image.url} target="_blank" rel="noreferrer" dir="ltr">{image.url}</a></div>
+          </div>;
+        })}
         {(data.images?.totalCount ?? 0) > images.length && <small className="detail-limit">۱۰۰ مورد نخست نمایش داده شده است.</small>}
       </div> : <p className="detail-empty">تصویری برای این صفحه ثبت نشده است.</p>}
 

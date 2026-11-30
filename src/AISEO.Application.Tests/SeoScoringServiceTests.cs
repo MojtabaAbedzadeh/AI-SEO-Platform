@@ -20,7 +20,7 @@ public sealed class SeoScoringServiceTests
 
         Assert.Equal(100m, result.OverallScore);
         Assert.Equal(70, result.CoveragePercent);
-        Assert.Equal("1.1.0", result.ScoringVersion);
+        Assert.Equal("1.2.0", result.ScoringVersion);
 
         Assert.Equal(
             100m,
@@ -221,6 +221,28 @@ public sealed class SeoScoringServiceTests
     }
 
     [Fact]
+    public void LongMainContentSentencesAreInformationalAndDoNotChangeScore()
+    {
+        var input = CreateCompleteInput() with
+        {
+            MainContentSentenceCount = 2,
+            MainContentLongSentenceCount = 1,
+            MainContentAverageWordsPerSentence = 15.5m
+        };
+
+        var result = _service.Score(input);
+
+        var issue = Assert.Single(
+            result.Issues,
+            item => item.Code == "CONTENT_LONG_SENTENCES");
+
+        Assert.Equal(SeoIssueSeverity.Info, issue.Severity);
+        Assert.Equal(1, issue.AffectedCount);
+        Assert.Equal(100m, result.OverallScore);
+        Assert.Equal(70, result.CoveragePercent);
+    }
+
+    [Fact]
     public void LegacyAnalysisWithoutMainContentMetricsDoesNotProduceFalseWarnings()
     {
         const string legacyJson = """
@@ -236,13 +258,17 @@ public sealed class SeoScoringServiceTests
         Assert.Null(input.MainContentWordCount);
         Assert.Null(input.MainContentParagraphCount);
         Assert.Null(input.RepeatedMainContentParagraphCount);
+        Assert.Null(input.MainContentSentenceCount);
+        Assert.Null(input.MainContentLongSentenceCount);
+        Assert.Null(input.MainContentAverageWordsPerSentence);
 
         var result = _service.Score(input);
 
         Assert.DoesNotContain(
             result.Issues,
             issue => issue.Code == "MAIN_CONTENT_TEXT_NOT_DETECTED" ||
-                     issue.Code == "CONTENT_DUPLICATE_PARAGRAPHS");
+                     issue.Code == "CONTENT_DUPLICATE_PARAGRAPHS" ||
+                     issue.Code == "CONTENT_LONG_SENTENCES");
     }
 
     [Fact]
@@ -282,7 +308,10 @@ public sealed class SeoScoringServiceTests
         {
             MainContentWordCount = 250,
             MainContentParagraphCount = 3,
-            RepeatedMainContentParagraphCount = 0
+            RepeatedMainContentParagraphCount = 0,
+            MainContentSentenceCount = 12,
+            MainContentLongSentenceCount = 2,
+            MainContentAverageWordsPerSentence = 20.8m
         };
 
         var json = JsonSerializer.Serialize(analysis);
@@ -293,6 +322,9 @@ public sealed class SeoScoringServiceTests
         Assert.Equal(250, input.MainContentWordCount);
         Assert.Equal(3, input.MainContentParagraphCount);
         Assert.Equal(0, input.RepeatedMainContentParagraphCount);
+        Assert.Equal(12, input.MainContentSentenceCount);
+        Assert.Equal(2, input.MainContentLongSentenceCount);
+        Assert.Equal(20.8m, input.MainContentAverageWordsPerSentence);
         Assert.Single(input.Headings!);
         Assert.Single(input.Images!);
 

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 
@@ -41,11 +42,20 @@ public sealed record HtmlPageAnalysis(
     public int? MainContentWordCount { get; init; }
     public int? MainContentParagraphCount { get; init; }
     public int? RepeatedMainContentParagraphCount { get; init; }
+    public int? MainContentSentenceCount { get; init; }
+    public int? MainContentLongSentenceCount { get; init; }
+    public decimal? MainContentAverageWordsPerSentence { get; init; }
 }
 
 /// <summary>Extracts deterministic on-page SEO signals. Does not fetch URLs or follow links.</summary>
 public sealed class HtmlPageParser
 {
+    private const int LongSentenceWordThreshold = 25;
+
+    private static readonly Regex SentenceBoundaryRegex = new(
+        @"(?<=[.!?؟۔])\s+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private readonly HtmlParser _parser = new();
 
     public HtmlPageAnalysis Parse(string html, Uri pageUri, HttpStatusCode? statusCode = null)
@@ -133,18 +143,29 @@ public sealed class HtmlPageParser
         {
             MainContentWordCount = mainContentMetrics.WordCount,
             MainContentParagraphCount = mainContentMetrics.ParagraphCount,
-            RepeatedMainContentParagraphCount = mainContentMetrics.RepeatedParagraphCount
+            RepeatedMainContentParagraphCount = mainContentMetrics.RepeatedParagraphCount,
+            MainContentSentenceCount = mainContentMetrics.SentenceCount,
+            MainContentLongSentenceCount = mainContentMetrics.LongSentenceCount,
+            MainContentAverageWordsPerSentence = mainContentMetrics.AverageWordsPerSentence
         };
     }
 
     private static MainContentMetrics ExtractMainContentMetrics(IElement? contentRoot)
     {
         if (contentRoot is null)
-            return new MainContentMetrics(0, 0, 0);
+            return new MainContentMetrics(0, 0, 0, 0, 0, 0m);
 
         var clone = contentRoot.Clone(true) as IElement;
         if (clone is null)
-            return new MainContentMetrics(CountWords(Normalize(contentRoot.TextContent)), 0, 0);
+        {
+            var fallbackText = Normalize(contentRoot.TextContent);
+            var fallbackSentenceWordCounts = GetSentenceWordCounts(new[] { fallbackText });
+            return CreateMainContentMetrics(
+                CountWords(fallbackText),
+                0,
+                0,
+                fallbackSentenceWordCounts);
+        }
 
         foreach (var excluded in clone.QuerySelectorAll(
             "script,style,noscript,template,svg,nav,footer,aside,form").ToArray())
@@ -164,16 +185,63 @@ public sealed class HtmlPageParser
             .GroupBy(text => text, StringComparer.OrdinalIgnoreCase)
             .Sum(group => group.Count() - 1);
 
-        return new MainContentMetrics(
+        // Prefer paragraph boundaries. Fall back to the extracted main-content text
+        // for pages that do not use paragraph elements.
+        var sentenceTextBlocks = paragraphs.Length > 0
+            ? paragraphs
+            : new[] { Normalize(clone.TextContent) };
+        var sentenceWordCounts = GetSentenceWordCounts(sentenceTextBlocks);
+
+        return CreateMainContentMetrics(
             CountWords(Normalize(clone.TextContent)),
             paragraphs.Length,
-            repeatedParagraphCount);
+            repeatedParagraphCount,
+            sentenceWordCounts);
+    }
+
+    private static MainContentMetrics CreateMainContentMetrics(
+        int wordCount,
+        int paragraphCount,
+        int repeatedParagraphCount,
+        int[] sentenceWordCounts)
+    {
+        var sentenceCount = sentenceWordCounts.Length;
+        var longSentenceCount = sentenceWordCounts.Count(
+            count => count > LongSentenceWordThreshold);
+        var averageWordsPerSentence = sentenceCount == 0
+            ? 0m
+            : Math.Round(
+                (decimal)sentenceWordCounts.Sum() / sentenceCount,
+                1,
+                MidpointRounding.AwayFromZero);
+
+        return new MainContentMetrics(
+            wordCount,
+            paragraphCount,
+            repeatedParagraphCount,
+            sentenceCount,
+            longSentenceCount,
+            averageWordsPerSentence);
+    }
+
+    private static int[] GetSentenceWordCounts(IEnumerable<string> textBlocks)
+    {
+        return textBlocks
+            .SelectMany(text => SentenceBoundaryRegex.Split(Normalize(text)))
+            .Select(Normalize)
+            .Where(sentence => sentence.Length > 0)
+            .Select(CountWords)
+            .Where(count => count > 0)
+            .ToArray();
     }
 
     private sealed record MainContentMetrics(
         int WordCount,
         int ParagraphCount,
-        int RepeatedParagraphCount);
+        int RepeatedParagraphCount,
+        int SentenceCount,
+        int LongSentenceCount,
+        decimal AverageWordsPerSentence);
 
     private static string GetMetaContent(IDocument document, string attribute, string name) =>
         Normalize(document.QuerySelector($"meta[{attribute}='{name}' i]")?.GetAttribute("content"));

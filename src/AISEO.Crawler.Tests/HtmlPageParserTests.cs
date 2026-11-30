@@ -193,6 +193,31 @@ public sealed class HtmlPageParserTests
     }
 
     [Fact]
+    public void IncludesRootTextHeadingsListItemsAndBlockquotesWhenParagraphsExist()
+    {
+        const string html = """
+            <html><body>
+              <main>
+                Introductory sentence.
+                <h2>Section heading.</h2>
+                <p>Paragraph sentence.</p>
+                <ul>
+                  <li>First list item sentence.</li>
+                  <li>Second list item sentence.</li>
+                </ul>
+                <blockquote><p>Quoted sentence.</p></blockquote>
+              </main>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(6, result.MainContentSentenceCount);
+        Assert.Equal(0, result.MainContentLongSentenceCount);
+        Assert.Equal(2.7m, result.MainContentAverageWordsPerSentence);
+    }
+
+    [Fact]
     public void FallsBackToBodyWhenNoMainLandmarkExists()
     {
         const string html = """

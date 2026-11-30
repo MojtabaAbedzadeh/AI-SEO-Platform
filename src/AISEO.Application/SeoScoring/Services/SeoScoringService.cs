@@ -5,7 +5,7 @@ namespace AISEO.Application.SeoScoring.Services;
 
 public sealed class SeoScoringService
 {
-    public const string CurrentVersion = "1.0.0";
+    public const string CurrentVersion = "1.2.0";
 
     private static readonly IReadOnlyDictionary<SeoCategory, int> CategoryWeights =
         new Dictionary<SeoCategory, int>

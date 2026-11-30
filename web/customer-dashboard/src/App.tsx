@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   Activity, AlertCircle, ArrowDownLeft, ArrowLeftRight, ArrowUpLeft, BarChart3, Check,
   CircleHelp, ExternalLink, Globe2, LayoutDashboard, LogOut,
   History, Menu, Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, X, Zap
 } from "lucide-react";
 import { addSite, compareCrawlRuns, crawlSite, currentUser, listCrawlIssues, listCrawlRuns, listPages, listSites, pageDetail, signIn } from "./lib/api";
-import type { CrawlIssueList, CrawlRun, CrawlRunComparison, Issue, Page, PageDetail, Session, Site } from "./types";
+import type { CrawlIssueList, CrawlIssueSummary, CrawlRun, CrawlRunComparison, Page, PageDetail, Session, Site } from "./types";
 
 type Tab = "overview" | "sites" | "pages" | "history" | "comparison" | "issues" | "settings";
 const STORAGE_KEY = "aiseo.customer.session";
@@ -115,17 +115,6 @@ function severityClass(value: string | number) {
   return "info";
 }
 
-function severityRank(value: string | number): number {
-  const key = String(value).toLowerCase();
-  return ({
-    "0": 0, info: 0,
-    "1": 1, low: 1,
-    "2": 2, medium: 2,
-    "3": 3, high: 3,
-    "4": 4, critical: 4
-  } as Record<string, number>)[key] ?? 0;
-}
-
 function categoryText(value: string | number) {
   return ({
     "0": "فنی", technical: "فنی",
@@ -136,15 +125,6 @@ function categoryText(value: string | number) {
     "5": "لینک‌ها", links: "لینک‌ها"
   } as Record<string, string>)[String(value).toLowerCase()] ?? "سایر";
 }
-function issuesFrom(pages: Page[]) {
-  return pages.flatMap((page) => {
-    const data = page.seoScoreDetails;
-    const rows = data?.issues ?? data?.Issues;
-    if (!Array.isArray(rows)) return [];
-    return rows.map((row) => ({ ...(row as Issue), pageTitle: page.title || page.finalUrl }));
-  });
-}
-
 function Login({ onSubmit }: { onSubmit: (email: string, password: string) => Promise<void> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -197,6 +177,8 @@ export default function App() {
   const [issueCategory, setIssueCategory] = useState("");
   const [issueResult, setIssueResult] = useState<CrawlIssueList | null>(null);
   const [busyIssues, setBusyIssues] = useState(false);
+  const [overviewIssueSummary, setOverviewIssueSummary] = useState<CrawlIssueSummary | null>(null);
+  const [busyOverviewIssues, setBusyOverviewIssues] = useState(false);
   const [siteId, setSiteId] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
   const [pageResult, setPageResult] = useState<Awaited<ReturnType<typeof listPages>> | null>(null);
@@ -212,20 +194,10 @@ export default function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const pages = pageResult?.items ?? [];
-  const allIssues = useMemo(() => issuesFrom(pages), [pages]);
-  const issues = useMemo(
-    () => allIssues.filter((issue) => severityRank(issue.severity) > 0),
-    [allIssues]
-  );
-  const diagnostics = useMemo(
-    () => allIssues.filter((issue) => severityRank(issue.severity) === 0),
-    [allIssues]
-  );
-  const scored = pages.filter((page) => page.seoScore != null);
-  const average = scored.length ? scored.reduce((sum, page) => sum + (page.seoScore ?? 0), 0) / scored.length : null;
-  const coverage = scored.length ? scored.reduce((sum, page) => sum + page.seoCoveragePercent, 0) / scored.length : null;
   const selectedSite = sites.find((site) => site.id === siteId) ?? null;
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null;
+  const average = selectedRun?.averageSeoScore ?? null;
+  const coverage = selectedRun?.averageCoveragePercent ?? null;
   const tenant = session?.tenants.find((item) => item.id === session.activeTenantId);
 
   function setAuth(next: Session | null) { setSession(next); storeSession(next); }
@@ -326,6 +298,31 @@ export default function App() {
     });
     return () => { live = false; };
   }, [session?.accessToken, session?.activeTenantId, siteId, runPageNumber, refresh]);
+
+  useEffect(() => {
+    if (tab !== "overview") return;
+    if (!session?.accessToken || !session.activeTenantId || !siteId || !selectedRunId) {
+      setOverviewIssueSummary(null);
+      setBusyOverviewIssues(false);
+      return;
+    }
+
+    let live = true;
+    setOverviewIssueSummary(null);
+    setBusyOverviewIssues(true);
+    listCrawlIssues(session, siteId, selectedRunId, 1).then((result) => {
+      if (live) setOverviewIssueSummary(result.summary);
+    }).catch((err) => {
+      if (live) {
+        setOverviewIssueSummary(null);
+        setToast(err instanceof Error ? err.message : "دریافت خلاصه مشکلات سئو ناموفق بود.");
+      }
+    }).finally(() => {
+      if (live) setBusyOverviewIssues(false);
+    });
+
+    return () => { live = false; };
+  }, [tab, session?.accessToken, session?.activeTenantId, siteId, selectedRunId, refresh]);
 
   useEffect(() => {
     if (!session?.accessToken || !session.activeTenantId || !siteId) { setPageResult(null); return; }
@@ -473,14 +470,22 @@ export default function App() {
             <section className="metrics">
               <Metric icon={<Globe2 size={19} />} label="وب‌سایت‌های ثبت‌شده" value={sites.length.toLocaleString("fa-IR")} note="در فضای کاری شما" color="blue" />
               <Metric icon={<Activity size={19} />} label="صفحات ذخیره‌شده" value={(pageResult?.totalCount ?? 0).toLocaleString("fa-IR")} note={selectedSite?.name ?? "سایت انتخاب‌شده"} color="violet" />
-              <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "از صفحات دریافت‌شده"} color="green" />
-              <Metric icon={<AlertCircle size={19} />} label="موارد شناسایی‌شده" value={issues.length.toLocaleString("fa-IR")} note="در صفحات بارگذاری‌شده" color="orange" />
+              <Metric icon={<BarChart3 size={19} />} label="میانگین امتیاز صفحات" value={scoreText(average)} note={average == null ? "هنوز داده امتیازدهی نداریم" : "نتایج ذخیره‌شده دارای امتیاز در اجرای انتخاب‌شده"} color="green" />
+              <Metric icon={<AlertCircle size={19} />} label="رخدادهای ثبت‌شده" value={overviewIssueSummary ? overviewIssueSummary.issueOccurrences.toLocaleString("fa-IR") : busyOverviewIssues ? "…" : "—"} note={overviewIssueSummary ? overviewIssueSummary.affectedPages.toLocaleString("fa-IR") + " صفحه درگیر · " + overviewIssueSummary.distinctIssueTypes.toLocaleString("fa-IR") + " نوع مشکل" : busyOverviewIssues ? "در حال دریافت آمار اجرا..." : selectedRunId ? "برای این اجرا داده‌ای ثبت نشده" : "هنوز اجرایی ثبت نشده"} color="orange" />
             </section>
             <section className="columns">
               <div className="panel">
                 <div className="panel-head"><div><h3>وضعیت تحلیل سایت</h3><p>یک وب‌سایت را برای مشاهده گزارش انتخاب کنید.</p></div><BarChart3 size={20} /></div>
-                <div className="select-row"><select value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}>{sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}</div>
-                <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین فقط بر اساس صفحات دریافت‌شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
+                <div className="select-row">
+                  <select aria-label="انتخاب وب‌سایت" value={siteId} onChange={(e) => { setSiteId(e.target.value); setRunPageNumber(1); setSelectedRunId(""); setPageNumber(1); }}>
+                    {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+                  </select>
+                  {runs.length > 0 && <select aria-label="انتخاب اجرای خزش" value={selectedRunId} onChange={(e) => { setSelectedRunId(e.target.value); setPageNumber(1); }}>
+                    {runs.map((run) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {crawlRunStatusText(run.status)}</option>)}
+                  </select>}
+                  {selectedSite && <a href={selectedSite.canonicalUrl} target="_blank" rel="noreferrer">مشاهده سایت <ExternalLink size={13} /></a>}
+                </div>
+                <div className="score-summary"><div className="ring" style={{ background: "conic-gradient(#5b70ed " + (average ?? 0) + "%, #edf0f7 0)" }}><div><b>{scoreText(average)}</b><small>از ۱۰۰</small></div></div><div className="score-copy"><b>{average == null ? "هنوز امتیازی ثبت نشده" : average >= 80 ? "وضعیت کلی مناسب است" : average >= 60 ? "نیازمند بهبود" : "نیازمند بررسی جدی"}</b><p>این میانگین از نتایج ذخیره‌شده دارای امتیاز در اجرای انتخاب‌شده محاسبه شده است و امتیاز کل دامنه محسوب نمی‌شود.</p><div className="coverage"><span>پوشش ارزیابی میانگین</span><b>{coverage == null ? "—" : Math.round(coverage).toLocaleString("fa-IR") + "٪"}</b></div><div className="progress"><i style={{ width: (coverage ?? 0) + "%" }} /></div></div></div>
                 <div className="panel-actions"><button className="primary" disabled={!selectedSite || busyCrawl === selectedSite.id} onClick={() => selectedSite && requestCrawl(selectedSite.id)}>{busyCrawl === selectedSite?.id ? <RefreshCw className="spin" size={15} /> : <Zap size={15} />} شروع خزش سایت</button><button className="link-button" onClick={() => setTab("pages")}>مشاهده صفحات <ArrowDownLeft size={15} /></button></div>
               </div>
               <div className="panel">

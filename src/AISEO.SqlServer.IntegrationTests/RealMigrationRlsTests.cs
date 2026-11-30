@@ -367,7 +367,8 @@ public sealed class RealMigrationRlsTests
                 updateRepeatedScore.CommandText = """
                     UPDATE dbo.crawl_page_results
                     SET seo_score = 92.50,
-                        seo_score_json = N'{"overallScore":92.5,"coveragePercent":70,"scoringVersion":"1.0.0","categories":[],"issues":[{"code":"META_DESCRIPTION_MISSING","category":1,"severity":2,"message":"Missing meta description","recommendation":"Add a meta description.","evidence":"No meta description tag"},{"code":"H1_MISSING","category":3,"severity":2,"message":"Missing H1","recommendation":"Add one H1.","evidence":"No H1"}]}'
+                        seo_coverage_percent = 90,
+                        seo_score_json = N'{"overallScore":92.5,"coveragePercent":90,"scoringVersion":"1.0.0","categories":[],"issues":[{"code":"META_DESCRIPTION_MISSING","category":1,"severity":2,"message":"Missing meta description","recommendation":"Add a meta description.","evidence":"No meta description tag"},{"code":"H1_MISSING","category":3,"severity":2,"message":"Missing H1","recommendation":"Add one H1.","evidence":"No H1"}]}'
                     WHERE id = @pageResultId AND tenant_id = @tenantA;
                     """;
                 updateRepeatedScore.Parameters.AddWithValue("@pageResultId", repeatedPageResultId);
@@ -395,6 +396,23 @@ public sealed class RealMigrationRlsTests
             await using (var comparisonDb = new AppDbContext(comparisonOptions, comparisonTenantContext))
             {
                 var controller = new CrawlRunsController(comparisonDb, comparisonTenantContext);
+                var historyAction = await controller.List(siteA, 1, 50, CancellationToken.None);
+                var historyOk = Assert.IsType<OkObjectResult>(historyAction);
+                var historyPayload = JsonSerializer.SerializeToElement(
+                    historyOk.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var historyItems = historyPayload.GetProperty("data").GetProperty("items");
+                var baselineHistory = historyItems.EnumerateArray().Single(item =>
+                    item.GetProperty("id").GetGuid() == runA.Value);
+                var latestHistory = historyItems.EnumerateArray().Single(item =>
+                    item.GetProperty("id").GetGuid() == nextRunId);
+
+                // A migrated legacy queue may remain pending while its persisted page result is valid.
+                // Run-level averages must therefore use page-result rows, not the queue status.
+                Assert.Equal(87.50m, baselineHistory.GetProperty("averageSeoScore").GetDecimal());
+                Assert.Equal(70m, baselineHistory.GetProperty("averageCoveragePercent").GetDecimal());
+                Assert.Equal(92.50m, latestHistory.GetProperty("averageSeoScore").GetDecimal());
+                Assert.Equal(90m, latestHistory.GetProperty("averageCoveragePercent").GetDecimal());
+
                 var action = await controller.Compare(
                     siteA, runA!.Value, nextRunId, 1, 50, CancellationToken.None);
                 var ok = Assert.IsType<OkObjectResult>(action);

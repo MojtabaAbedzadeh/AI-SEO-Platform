@@ -48,7 +48,53 @@ public sealed class CrawlSeoScoreMapperTests
         Assert.Single(input.Images!);
         Assert.Equal(100m, result.OverallScore);
         Assert.Equal(70, result.CoveragePercent);
-        Assert.Equal("1.0.0", result.ScoringVersion);
+        Assert.Equal("1.2.0", result.ScoringVersion);
+    }
+
+    [Fact]
+    public void MapsMainContentMetricsFromCrawlerAnalysis()
+    {
+        const string repeatedParagraph = "This is a repeated paragraph with enough words to trigger the same page duplicate paragraph diagnostic.";
+        var html = $"""
+            <html><body>
+              <main>
+                <p>{repeatedParagraph}</p>
+                <p>{repeatedParagraph}</p>
+              </main>
+            </body></html>
+            """;
+
+        var analysis = new HtmlPageParser().Parse(
+            html,
+            new Uri("https://example.com/content"));
+
+        var input = CrawlSeoScoreMapper.FromAnalysis(analysis);
+
+        Assert.Equal(32, input.MainContentWordCount);
+        Assert.Equal(2, input.MainContentParagraphCount);
+        Assert.Equal(1, input.RepeatedMainContentParagraphCount);
+    }
+
+    [Fact]
+    public void MapsMainContentReadabilityMetricsFromCrawlerAnalysis()
+    {
+        const string html = """
+            <html><body>
+              <main>
+                <p>A short sentence. This sentence contains enough words to exceed the configured twenty five word readability threshold for a long sentence in the main content area on this example page today.</p>
+              </main>
+            </body></html>
+            """;
+
+        var analysis = new HtmlPageParser().Parse(
+            html,
+            new Uri("https://example.com/content"));
+
+        var input = CrawlSeoScoreMapper.FromAnalysis(analysis);
+
+        Assert.Equal(2, input.MainContentSentenceCount);
+        Assert.Equal(1, input.MainContentLongSentenceCount);
+        Assert.Equal(15.5m, input.MainContentAverageWordsPerSentence);
     }
 
     [Fact]

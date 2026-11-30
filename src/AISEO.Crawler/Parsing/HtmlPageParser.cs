@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 
@@ -35,11 +36,37 @@ public sealed record HtmlPageAnalysis(
     string TwitterDescription,
     string TwitterImage,
     IReadOnlyList<SeoAlternateLanguage> AlternateLanguages,
-    IReadOnlyList<SeoStructuredData> StructuredData);
+    IReadOnlyList<SeoStructuredData> StructuredData)
+{
+    // Nullable to preserve compatibility with analysis JSON produced by older crawler versions.
+    public int? MainContentWordCount { get; init; }
+    public int? MainContentParagraphCount { get; init; }
+    public int? RepeatedMainContentParagraphCount { get; init; }
+    public int? MainContentSentenceCount { get; init; }
+    public int? MainContentLongSentenceCount { get; init; }
+    public decimal? MainContentAverageWordsPerSentence { get; init; }
+}
 
 /// <summary>Extracts deterministic on-page SEO signals. Does not fetch URLs or follow links.</summary>
 public sealed class HtmlPageParser
 {
+    private const int LongSentenceWordThreshold = 25;
+    private const string SentenceBlockSelector =
+        "div,section,article,p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th,dt,dd,figcaption,summary,caption,address";
+
+    private static readonly HashSet<string> SentenceBlockElementNames =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "div", "section", "article", "p",
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "li", "blockquote", "pre", "td", "th",
+            "dt", "dd", "figcaption", "summary", "caption", "address"
+        };
+
+    private static readonly Regex SentenceBoundaryRegex = new(
+        @"(?<=[.!?؟۔])[\p{Pe}\p{Pf}""']*\s+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private readonly HtmlParser _parser = new();
 
     public HtmlPageAnalysis Parse(string html, Uri pageUri, HttpStatusCode? statusCode = null)
@@ -108,6 +135,11 @@ public sealed class HtmlPageParser
             ?? Array.Empty<string>());
 
         var wordCount = CountWords(Normalize(visibleText));
+        var mainContentRoot = document.QuerySelector("main")
+            ?? document.QuerySelector("article")
+            ?? document.QuerySelector("[role='main']")
+            ?? document.Body;
+        var mainContentMetrics = ExtractMainContentMetrics(mainContentRoot);
         var internalCount = links.Count(link => link.IsInternal);
 
         return new HtmlPageAnalysis(
@@ -118,8 +150,148 @@ public sealed class HtmlPageParser
             headings.Count(heading => heading.Level == "H2"),
             openGraphTitle, openGraphDescription, openGraphImage,
             twitterTitle, twitterDescription, twitterImage,
-            alternateLanguages, structuredData);
+            alternateLanguages, structuredData)
+        {
+            MainContentWordCount = mainContentMetrics.WordCount,
+            MainContentParagraphCount = mainContentMetrics.ParagraphCount,
+            RepeatedMainContentParagraphCount = mainContentMetrics.RepeatedParagraphCount,
+            MainContentSentenceCount = mainContentMetrics.SentenceCount,
+            MainContentLongSentenceCount = mainContentMetrics.LongSentenceCount,
+            MainContentAverageWordsPerSentence = mainContentMetrics.AverageWordsPerSentence
+        };
     }
+
+    private static MainContentMetrics ExtractMainContentMetrics(IElement? contentRoot)
+    {
+        if (contentRoot is null)
+            return new MainContentMetrics(0, 0, 0, 0, 0, 0m);
+
+        var clone = contentRoot.Clone(true) as IElement;
+        if (clone is null)
+        {
+            var fallbackText = Normalize(contentRoot.TextContent);
+            var fallbackSentenceWordCounts = GetSentenceWordCounts(new[] { fallbackText });
+            return CreateMainContentMetrics(
+                CountWords(fallbackText),
+                0,
+                0,
+                fallbackSentenceWordCounts);
+        }
+
+        foreach (var excluded in clone.QuerySelectorAll(
+            "script,style,noscript,template,svg,nav,footer,aside,form").ToArray())
+        {
+            excluded.Remove();
+        }
+
+        var paragraphs = clone.QuerySelectorAll("p")
+            .Select(element => Normalize(element.TextContent))
+            .Where(text => text.Length > 0)
+            .ToArray();
+
+        // Ignore short repeated snippets such as labels and calls to action.
+        const int minimumWordsForRepeatedParagraph = 8;
+        var repeatedParagraphCount = paragraphs
+            .Where(text => CountWords(text) >= minimumWordsForRepeatedParagraph)
+            .GroupBy(text => text, StringComparer.OrdinalIgnoreCase)
+            .Sum(group => group.Count() - 1);
+
+        // Partition text at semantic block boundaries so headings, list items,
+        // quotations and table cells are included without counting nested text twice.
+        var sentenceTextBlocks = new List<string>();
+        var rootText = ExtractOwnTextBlock(clone);
+        if (rootText.Length > 0)
+            sentenceTextBlocks.Add(rootText);
+
+        foreach (var block in clone.QuerySelectorAll(SentenceBlockSelector))
+        {
+            var blockText = ExtractOwnTextBlock(block);
+            if (blockText.Length > 0)
+                sentenceTextBlocks.Add(blockText);
+        }
+
+        if (sentenceTextBlocks.Count == 0)
+            sentenceTextBlocks.Add(Normalize(clone.TextContent));
+
+        var sentenceWordCounts = GetSentenceWordCounts(sentenceTextBlocks);
+
+        return CreateMainContentMetrics(
+            CountWords(Normalize(clone.TextContent)),
+            paragraphs.Length,
+            repeatedParagraphCount,
+            sentenceWordCounts);
+    }
+
+    private static MainContentMetrics CreateMainContentMetrics(
+        int wordCount,
+        int paragraphCount,
+        int repeatedParagraphCount,
+        int[] sentenceWordCounts)
+    {
+        var sentenceCount = sentenceWordCounts.Length;
+        var longSentenceCount = sentenceWordCounts.Count(
+            count => count > LongSentenceWordThreshold);
+        var averageWordsPerSentence = sentenceCount == 0
+            ? 0m
+            : Math.Round(
+                (decimal)sentenceWordCounts.Sum() / sentenceCount,
+                1,
+                MidpointRounding.AwayFromZero);
+
+        return new MainContentMetrics(
+            wordCount,
+            paragraphCount,
+            repeatedParagraphCount,
+            sentenceCount,
+            longSentenceCount,
+            averageWordsPerSentence);
+    }
+
+    private static string ExtractOwnTextBlock(IElement element)
+    {
+        var textParts = new List<string>();
+        foreach (var child in element.ChildNodes)
+            AppendTextOutsideNestedBlocks(child, textParts);
+
+        return Normalize(string.Concat(textParts));
+    }
+
+    private static void AppendTextOutsideNestedBlocks(INode node, ICollection<string> textParts)
+    {
+        if (node.NodeType == NodeType.Text)
+        {
+            textParts.Add(node.TextContent);
+            return;
+        }
+
+        if (node is IElement element &&
+            SentenceBlockElementNames.Contains(element.LocalName))
+        {
+            return;
+        }
+
+        foreach (var child in node.ChildNodes)
+            AppendTextOutsideNestedBlocks(child, textParts);
+    }
+
+    private static int[] GetSentenceWordCounts(IEnumerable<string> textBlocks)
+    {
+        return textBlocks
+            .SelectMany(text => SentenceBoundaryRegex.Split(Normalize(text)))
+            .Select(Normalize)
+            .Where(sentence => sentence.Length > 0)
+            .Select(CountWords)
+            .Where(count => count > 0)
+            .ToArray();
+    }
+
+    private sealed record MainContentMetrics(
+        int WordCount,
+        int ParagraphCount,
+        int RepeatedParagraphCount,
+        int SentenceCount,
+        int LongSentenceCount,
+        decimal AverageWordsPerSentence);
 
     private static string GetMetaContent(IDocument document, string attribute, string name) =>
         Normalize(document.QuerySelector($"meta[{attribute}='{name}' i]")?.GetAttribute("content"));

@@ -26,7 +26,8 @@ public sealed class CrawlRunsController(
         long ProcessedPages,
         long SuccessfulPages,
         long FailedPages,
-        decimal? AverageSeoScore);
+        decimal? AverageSeoScore,
+        decimal? AverageCoveragePercent);
 
     public sealed record CrawlRunComparisonPage(
         string NormalizedUrl,
@@ -108,7 +109,8 @@ public sealed class CrawlRunsController(
                     COALESCE(SUM(CASE WHEN queue.status IN (N'completed', N'failed') THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS processed_pages,
                     COALESCE(SUM(CASE WHEN queue.status = N'completed' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS successful_pages,
                     COALESCE(SUM(CASE WHEN queue.status = N'failed' THEN CONVERT(bigint, 1) ELSE CONVERT(bigint, 0) END), 0) AS failed_pages,
-                    AVG(CASE WHEN queue.status = N'completed' THEN page.seo_score END) AS average_seo_score
+                    AVG(page.seo_score) AS average_seo_score,
+                    AVG(CONVERT(decimal(9, 2), page.seo_coverage_percent)) AS average_coverage_percent
                 FROM dbo.crawl_runs AS run
                 LEFT JOIN dbo.crawl_queue AS queue
                     ON queue.tenant_id = run.tenant_id
@@ -143,7 +145,8 @@ public sealed class CrawlRunsController(
                     reader.GetInt64(6),
                     reader.GetInt64(7),
                     reader.GetInt64(8),
-                    reader.IsDBNull(9) ? null : reader.GetDecimal(9)));
+                    reader.IsDBNull(9) ? null : reader.GetDecimal(9),
+                    reader.IsDBNull(10) ? null : reader.GetDecimal(10)));
             }
         }
 

@@ -52,6 +52,30 @@ public sealed class CrawlSeoScoreMapperTests
     }
 
     [Fact]
+    public void MapsMainContentMetricsFromCrawlerAnalysis()
+    {
+        const string repeatedParagraph = "This is a repeated paragraph with enough words to trigger the same page duplicate paragraph diagnostic.";
+        var html = $"""
+            <html><body>
+              <main>
+                <p>{repeatedParagraph}</p>
+                <p>{repeatedParagraph}</p>
+              </main>
+            </body></html>
+            """;
+
+        var analysis = new HtmlPageParser().Parse(
+            html,
+            new Uri("https://example.com/content"));
+
+        var input = CrawlSeoScoreMapper.FromAnalysis(analysis);
+
+        Assert.Equal(32, input.MainContentWordCount);
+        Assert.Equal(2, input.MainContentParagraphCount);
+        Assert.Equal(1, input.RepeatedMainContentParagraphCount);
+    }
+
+    [Fact]
     public void MapperRejectsNullCrawlerAnalysis()
     {
         Assert.Throws<ArgumentNullException>(

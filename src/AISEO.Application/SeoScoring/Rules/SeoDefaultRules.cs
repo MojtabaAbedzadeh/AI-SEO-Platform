@@ -24,6 +24,8 @@ public static class SeoDefaultRules
             new EmptyAltDiagnosticRule(),
 
             new ContentQualityDiagnosticRule(),
+            new MainContentTextDiagnosticRule(),
+            new RepeatedMainContentParagraphDiagnosticRule(),
             new LinkQualityDiagnosticRule(),
             new StructuredDataDiagnosticRule(),
             new NoIndexDiagnosticRule()
@@ -457,7 +459,40 @@ internal sealed class ContentQualityDiagnosticRule : ISeoRule
 
     public SeoRuleEvaluation Evaluate(SeoScoreInput input)
     {
-        if (!input.WordCount.HasValue)
+        if (!input.WordCount.HasValue &&
+            !input.MainContentWordCount.HasValue &&
+            !input.MainContentParagraphCount.HasValue &&
+            !input.RepeatedMainContentParagraphCount.HasValue)
+        {
+            return SeoRuleEvaluation.NotApplicable();
+        }
+
+        var evidence =
+            $"Visible words: {input.WordCount?.ToString() ?? "unavailable"}; " +
+            $"main-content words: {input.MainContentWordCount?.ToString() ?? "unavailable"}; " +
+            $"paragraphs: {input.MainContentParagraphCount?.ToString() ?? "unavailable"}; " +
+            $"repeated paragraphs: {input.RepeatedMainContentParagraphCount?.ToString() ?? "unavailable"}";
+
+        return SeoRuleEvaluation.NotApplicable(
+            new SeoIssue(
+                Code,
+                Category,
+                SeoIssueSeverity.Info,
+                "Content quality is only partially assessed. Structural text signals are collected, but semantic relevance, factual accuracy, cross-page originality and readability are not scored.",
+                "Use these metrics as diagnostics only. Add validated readability, topical relevance and cross-page similarity analysis before assigning a content-quality score.",
+                evidence));
+    }
+}
+
+internal sealed class MainContentTextDiagnosticRule : ISeoRule
+{
+    public string Code => "MAIN_CONTENT_TEXT_NOT_DETECTED";
+    public SeoCategory Category => SeoCategory.ContentQuality;
+    public decimal Weight => 0m;
+
+    public SeoRuleEvaluation Evaluate(SeoScoreInput input)
+    {
+        if (!input.MainContentWordCount.HasValue || input.MainContentWordCount.Value > 0)
             return SeoRuleEvaluation.NotApplicable();
 
         return SeoRuleEvaluation.NotApplicable(
@@ -465,9 +500,38 @@ internal sealed class ContentQualityDiagnosticRule : ISeoRule
                 Code,
                 Category,
                 SeoIssueSeverity.Info,
-                "Content quality is not assessed in version 1. Word count alone cannot establish content quality.",
-                "Add content extraction, readability, duplication and topical relevance analysis.",
-                $"Word count: {input.WordCount.Value}"));
+                "No readable text was extracted from the selected main content area.",
+                "Check whether the page content is rendered by JavaScript or uses a non-standard content container. This extraction signal does not prove that the page appears empty to visitors.",
+                "Main-content words: 0"));
+    }
+}
+
+internal sealed class RepeatedMainContentParagraphDiagnosticRule : ISeoRule
+{
+    public string Code => "CONTENT_DUPLICATE_PARAGRAPHS";
+    public SeoCategory Category => SeoCategory.ContentQuality;
+    public decimal Weight => 0m;
+
+    public SeoRuleEvaluation Evaluate(SeoScoreInput input)
+    {
+        if (!input.RepeatedMainContentParagraphCount.HasValue ||
+            input.RepeatedMainContentParagraphCount.Value <= 0)
+        {
+            return SeoRuleEvaluation.NotApplicable();
+        }
+
+        var repeatedCount = input.RepeatedMainContentParagraphCount.Value;
+        var paragraphCount = input.MainContentParagraphCount?.ToString() ?? "unavailable";
+
+        return SeoRuleEvaluation.NotApplicable(
+            new SeoIssue(
+                Code,
+                Category,
+                SeoIssueSeverity.Info,
+                $"{repeatedCount} main-content paragraph occurrence(s) repeat another paragraph on this page.",
+                "Review repeated paragraphs in context. Repetition may be intentional and is not, by itself, proof of a search-engine duplicate-content issue.",
+                $"Paragraphs: {paragraphCount}; repeated occurrences: {repeatedCount}",
+                repeatedCount));
     }
 }
 

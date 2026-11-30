@@ -35,7 +35,13 @@ public sealed record HtmlPageAnalysis(
     string TwitterDescription,
     string TwitterImage,
     IReadOnlyList<SeoAlternateLanguage> AlternateLanguages,
-    IReadOnlyList<SeoStructuredData> StructuredData);
+    IReadOnlyList<SeoStructuredData> StructuredData)
+{
+    // Nullable to preserve compatibility with analysis JSON produced by older crawler versions.
+    public int? MainContentWordCount { get; init; }
+    public int? MainContentParagraphCount { get; init; }
+    public int? RepeatedMainContentParagraphCount { get; init; }
+}
 
 /// <summary>Extracts deterministic on-page SEO signals. Does not fetch URLs or follow links.</summary>
 public sealed class HtmlPageParser
@@ -108,6 +114,11 @@ public sealed class HtmlPageParser
             ?? Array.Empty<string>());
 
         var wordCount = CountWords(Normalize(visibleText));
+        var mainContentRoot = document.QuerySelector("main")
+            ?? document.QuerySelector("article")
+            ?? document.QuerySelector("[role='main']")
+            ?? document.Body;
+        var mainContentMetrics = ExtractMainContentMetrics(mainContentRoot);
         var internalCount = links.Count(link => link.IsInternal);
 
         return new HtmlPageAnalysis(
@@ -118,8 +129,51 @@ public sealed class HtmlPageParser
             headings.Count(heading => heading.Level == "H2"),
             openGraphTitle, openGraphDescription, openGraphImage,
             twitterTitle, twitterDescription, twitterImage,
-            alternateLanguages, structuredData);
+            alternateLanguages, structuredData)
+        {
+            MainContentWordCount = mainContentMetrics.WordCount,
+            MainContentParagraphCount = mainContentMetrics.ParagraphCount,
+            RepeatedMainContentParagraphCount = mainContentMetrics.RepeatedParagraphCount
+        };
     }
+
+    private static MainContentMetrics ExtractMainContentMetrics(IElement? contentRoot)
+    {
+        if (contentRoot is null)
+            return new MainContentMetrics(0, 0, 0);
+
+        var clone = contentRoot.Clone(true) as IElement;
+        if (clone is null)
+            return new MainContentMetrics(CountWords(Normalize(contentRoot.TextContent)), 0, 0);
+
+        foreach (var excluded in clone.QuerySelectorAll(
+            "script,style,noscript,template,svg,nav,footer,aside,form").ToArray())
+        {
+            excluded.Remove();
+        }
+
+        var paragraphs = clone.QuerySelectorAll("p")
+            .Select(element => Normalize(element.TextContent))
+            .Where(text => text.Length > 0)
+            .ToArray();
+
+        // Ignore short repeated snippets such as labels and calls to action.
+        const int minimumWordsForRepeatedParagraph = 8;
+        var repeatedParagraphCount = paragraphs
+            .Where(text => CountWords(text) >= minimumWordsForRepeatedParagraph)
+            .GroupBy(text => text, StringComparer.OrdinalIgnoreCase)
+            .Sum(group => group.Count() - 1);
+
+        return new MainContentMetrics(
+            CountWords(Normalize(clone.TextContent)),
+            paragraphs.Length,
+            repeatedParagraphCount);
+    }
+
+    private sealed record MainContentMetrics(
+        int WordCount,
+        int ParagraphCount,
+        int RepeatedParagraphCount);
 
     private static string GetMetaContent(IDocument document, string attribute, string name) =>
         Normalize(document.QuerySelector($"meta[{attribute}='{name}' i]")?.GetAttribute("content"));

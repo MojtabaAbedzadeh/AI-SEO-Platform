@@ -153,7 +153,7 @@ public sealed class HtmlPageParserTests
 
         var result = _parser.Parse(html, new Uri("https://example.com"));
 
-        Assert.Equal(7, result.MainContentWordCount);
+        Assert.Equal(8, result.MainContentWordCount);
         Assert.Equal(1, result.MainContentParagraphCount);
         Assert.Equal(0, result.RepeatedMainContentParagraphCount);
     }

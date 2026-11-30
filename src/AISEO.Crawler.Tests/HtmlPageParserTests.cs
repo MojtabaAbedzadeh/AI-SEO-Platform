@@ -141,6 +141,42 @@ public sealed class HtmlPageParserTests
     }
 
     [Fact]
+    public void ExtractsSentenceReadabilityMetricsAndFlagsLongSentences()
+    {
+        const string longSentence = "This sentence contains enough words to exceed the configured twenty five word readability threshold for a long sentence in the main content area on this example page today.";
+        const string html = $"""
+            <html><body>
+              <main>
+                <p>A short sentence.</p>
+                <p>{longSentence}</p>
+              </main>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(2, result.MainContentSentenceCount);
+        Assert.Equal(1, result.MainContentLongSentenceCount);
+        Assert.Equal(15.5m, result.MainContentAverageWordsPerSentence);
+    }
+
+    [Fact]
+    public void CountsPersianSentenceTerminators()
+    {
+        const string html = """
+            <html lang="fa"><body>
+              <main><p>این یک جمله کوتاه است. این جمله دوم است؟</p></main>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(2, result.MainContentSentenceCount);
+        Assert.Equal(0, result.MainContentLongSentenceCount);
+        Assert.Equal(4.5m, result.MainContentAverageWordsPerSentence);
+    }
+
+    [Fact]
     public void FallsBackToBodyWhenNoMainLandmarkExists()
     {
         const string html = """

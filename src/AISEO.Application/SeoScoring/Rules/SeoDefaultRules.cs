@@ -561,8 +561,7 @@ internal sealed class MainContentReadabilityDiagnosticRule : ISeoRule
 
         var longSentenceCount = input.MainContentLongSentenceCount.Value;
         var sentenceCount = input.MainContentSentenceCount?.ToString() ?? "unavailable";
-        var averageWords = input.MainContentAverageWordsPerSentence?
-            .ToString("0.0", CultureInfo.InvariantCulture) ?? "unavailable";
+        var averageWords = input.MainContentAverageWordsPerSentence?.ToString("0.0", CultureInfo.InvariantCulture) ?? "unavailable";
 
         return SeoRuleEvaluation.NotApplicable(
             new SeoIssue(

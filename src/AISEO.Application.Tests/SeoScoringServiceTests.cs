@@ -20,7 +20,7 @@ public sealed class SeoScoringServiceTests
 
         Assert.Equal(100m, result.OverallScore);
         Assert.Equal(70, result.CoveragePercent);
-        Assert.Equal("1.0.0", result.ScoringVersion);
+        Assert.Equal("1.1.0", result.ScoringVersion);
 
         Assert.Equal(
             100m,
@@ -178,6 +178,74 @@ public sealed class SeoScoringServiceTests
     }
 
     [Fact]
+    public void DuplicateMainContentParagraphsAreInformationalAndDoNotChangeScore()
+    {
+        var input = CreateCompleteInput() with
+        {
+            MainContentWordCount = 420,
+            MainContentParagraphCount = 5,
+            RepeatedMainContentParagraphCount = 1
+        };
+
+        var result = _service.Score(input);
+
+        var issue = Assert.Single(
+            result.Issues,
+            item => item.Code == "CONTENT_DUPLICATE_PARAGRAPHS");
+
+        Assert.Equal(SeoIssueSeverity.Info, issue.Severity);
+        Assert.Equal(1, issue.AffectedCount);
+        Assert.Equal(100m, result.OverallScore);
+        Assert.Equal(70, result.CoveragePercent);
+    }
+
+    [Fact]
+    public void MissingMainContentTextIsInformationalAndDoesNotChangeScore()
+    {
+        var input = CreateCompleteInput() with
+        {
+            MainContentWordCount = 0,
+            MainContentParagraphCount = 0,
+            RepeatedMainContentParagraphCount = 0
+        };
+
+        var result = _service.Score(input);
+
+        var issue = Assert.Single(
+            result.Issues,
+            item => item.Code == "MAIN_CONTENT_TEXT_NOT_DETECTED");
+
+        Assert.Equal(SeoIssueSeverity.Info, issue.Severity);
+        Assert.Equal(100m, result.OverallScore);
+        Assert.Equal(70, result.CoveragePercent);
+    }
+
+    [Fact]
+    public void LegacyAnalysisWithoutMainContentMetricsDoesNotProduceFalseWarnings()
+    {
+        const string legacyJson = """
+            {
+              "RequestedUrl": "https://example.com/page",
+              "WordCount": 250
+            }
+            """;
+
+        var input = JsonSerializer.Deserialize<SeoScoreInput>(legacyJson);
+
+        Assert.NotNull(input);
+        Assert.Null(input.MainContentWordCount);
+        Assert.Null(input.MainContentParagraphCount);
+        Assert.Null(input.RepeatedMainContentParagraphCount);
+
+        var result = _service.Score(input);
+
+        Assert.DoesNotContain(
+            result.Issues,
+            issue => issue.Code == "MAIN_CONTENT_TEXT_NOT_DETECTED" ||
+                     issue.Code == "CONTENT_DUPLICATE_PARAGRAPHS");
+    }
+
+    [Fact]
     public void DeserializesActualCrawlerAnalysisJsonShape()
     {
         var analysis = new HtmlPageAnalysis(
@@ -210,13 +278,21 @@ public sealed class SeoScoringServiceTests
             "",
             "",
             Array.Empty<SeoAlternateLanguage>(),
-            Array.Empty<SeoStructuredData>());
+            Array.Empty<SeoStructuredData>())
+        {
+            MainContentWordCount = 250,
+            MainContentParagraphCount = 3,
+            RepeatedMainContentParagraphCount = 0
+        };
 
         var json = JsonSerializer.Serialize(analysis);
         var input = JsonSerializer.Deserialize<SeoScoreInput>(json);
 
         Assert.NotNull(input);
         Assert.Equal(200, input.StatusCode);
+        Assert.Equal(250, input.MainContentWordCount);
+        Assert.Equal(3, input.MainContentParagraphCount);
+        Assert.Equal(0, input.RepeatedMainContentParagraphCount);
         Assert.Single(input.Headings!);
         Assert.Single(input.Images!);
 

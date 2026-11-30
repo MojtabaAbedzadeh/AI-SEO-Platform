@@ -35,6 +35,9 @@ public sealed record SeoScoreInput
     public int? MainContentWordCount { get; init; }
     public int? MainContentParagraphCount { get; init; }
     public int? RepeatedMainContentParagraphCount { get; init; }
+    public int? MainContentSentenceCount { get; init; }
+    public int? MainContentLongSentenceCount { get; init; }
+    public decimal? MainContentAverageWordsPerSentence { get; init; }
     public int? H1Count { get; init; }
     public int? H2Count { get; init; }
 

@@ -53,7 +53,7 @@ public sealed class HtmlPageParser
     private const int LongSentenceWordThreshold = 25;
 
     private static readonly Regex SentenceBoundaryRegex = new(
-        @"(?<=[.!?؟۔])\s+",
+        @"(?<=[.!?؟۔])[\p{Pe}\p{Pf}""']*\s+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly HtmlParser _parser = new();

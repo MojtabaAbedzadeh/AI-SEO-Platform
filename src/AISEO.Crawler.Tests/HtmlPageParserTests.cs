@@ -218,6 +218,22 @@ public sealed class HtmlPageParserTests
     }
 
     [Fact]
+    public void PreservesWordsSplitByInlineElementsWhenExtractingSentenceMetrics()
+    {
+        const string html = """
+            <html><body>
+              <main><p>inter<strong>national</strong>ization matters.</p></main>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(2, result.MainContentWordCount);
+        Assert.Equal(1, result.MainContentSentenceCount);
+        Assert.Equal(2m, result.MainContentAverageWordsPerSentence);
+    }
+
+    [Fact]
     public void FallsBackToBodyWhenNoMainLandmarkExists()
     {
         const string html = """

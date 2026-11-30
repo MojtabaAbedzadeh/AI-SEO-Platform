@@ -253,7 +253,7 @@ public sealed class HtmlPageParser
         foreach (var child in element.ChildNodes)
             AppendTextOutsideNestedBlocks(child, textParts);
 
-        return Normalize(string.Join(' ', textParts));
+        return Normalize(string.Concat(textParts));
     }
 
     private static void AppendTextOutsideNestedBlocks(INode node, ICollection<string> textParts)

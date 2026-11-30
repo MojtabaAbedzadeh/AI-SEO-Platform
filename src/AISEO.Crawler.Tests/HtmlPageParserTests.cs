@@ -161,6 +161,22 @@ public sealed class HtmlPageParserTests
     }
 
     [Fact]
+    public void CountsSentencesFollowedByClosingQuotationMarks()
+    {
+        const string html = """
+            <html><body>
+              <main><p>She said, “This is the first sentence.” This is the second sentence.</p></main>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(2, result.MainContentSentenceCount);
+        Assert.Equal(0, result.MainContentLongSentenceCount);
+        Assert.Equal(6m, result.MainContentAverageWordsPerSentence);
+    }
+
+    [Fact]
     public void CountsPersianSentenceTerminators()
     {
         const string html = """

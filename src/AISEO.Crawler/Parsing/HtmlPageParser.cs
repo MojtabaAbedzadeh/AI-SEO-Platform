@@ -51,6 +51,17 @@ public sealed record HtmlPageAnalysis(
 public sealed class HtmlPageParser
 {
     private const int LongSentenceWordThreshold = 25;
+    private const string SentenceBlockSelector =
+        "div,section,article,p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th,dt,dd,figcaption,summary,caption,address";
+
+    private static readonly HashSet<string> SentenceBlockElementNames =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "div", "section", "article", "p",
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "li", "blockquote", "pre", "td", "th",
+            "dt", "dd", "figcaption", "summary", "caption", "address"
+        };
 
     private static readonly Regex SentenceBoundaryRegex = new(
         @"(?<=[.!?؟۔])[\p{Pe}\p{Pf}""']*\s+",
@@ -185,11 +196,23 @@ public sealed class HtmlPageParser
             .GroupBy(text => text, StringComparer.OrdinalIgnoreCase)
             .Sum(group => group.Count() - 1);
 
-        // Prefer paragraph boundaries. Fall back to the extracted main-content text
-        // for pages that do not use paragraph elements.
-        var sentenceTextBlocks = paragraphs.Length > 0
-            ? paragraphs
-            : new[] { Normalize(clone.TextContent) };
+        // Partition text at semantic block boundaries so headings, list items,
+        // quotations and table cells are included without counting nested text twice.
+        var sentenceTextBlocks = new List<string>();
+        var rootText = ExtractOwnTextBlock(clone);
+        if (rootText.Length > 0)
+            sentenceTextBlocks.Add(rootText);
+
+        foreach (var block in clone.QuerySelectorAll(SentenceBlockSelector))
+        {
+            var blockText = ExtractOwnTextBlock(block);
+            if (blockText.Length > 0)
+                sentenceTextBlocks.Add(blockText);
+        }
+
+        if (sentenceTextBlocks.Count == 0)
+            sentenceTextBlocks.Add(Normalize(clone.TextContent));
+
         var sentenceWordCounts = GetSentenceWordCounts(sentenceTextBlocks);
 
         return CreateMainContentMetrics(
@@ -222,6 +245,33 @@ public sealed class HtmlPageParser
             sentenceCount,
             longSentenceCount,
             averageWordsPerSentence);
+    }
+
+    private static string ExtractOwnTextBlock(IElement element)
+    {
+        var textParts = new List<string>();
+        foreach (var child in element.ChildNodes)
+            AppendTextOutsideNestedBlocks(child, textParts);
+
+        return Normalize(string.Join(' ', textParts));
+    }
+
+    private static void AppendTextOutsideNestedBlocks(INode node, ICollection<string> textParts)
+    {
+        if (node.NodeType == NodeType.Text)
+        {
+            textParts.Add(node.TextContent);
+            return;
+        }
+
+        if (node is IElement element &&
+            SentenceBlockElementNames.Contains(element.LocalName))
+        {
+            return;
+        }
+
+        foreach (var child in node.ChildNodes)
+            AppendTextOutsideNestedBlocks(child, textParts);
     }
 
     private static int[] GetSentenceWordCounts(IEnumerable<string> textBlocks)

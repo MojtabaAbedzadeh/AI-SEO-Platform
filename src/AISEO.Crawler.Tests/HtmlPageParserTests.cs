@@ -111,6 +111,54 @@ public sealed class HtmlPageParserTests
     }
 
     [Fact]
+    public void ExtractsMainContentMetricsAndIgnoresBoilerplateAndShortRepeatedSnippets()
+    {
+        const string repeatedParagraph = "This is a repeated paragraph with enough words to qualify for duplicate content diagnostics.";
+        const string uniqueParagraph = "This unique paragraph contains enough descriptive words to be counted as another main content paragraph.";
+        var html = $"""
+            <html><body>
+              <nav><p>Global navigation text should not be part of main content metrics.</p></nav>
+              <main>
+                <h1>Main content heading</h1>
+                <nav><p>Breadcrumb navigation should be excluded from main content metrics.</p></nav>
+                <p>{repeatedParagraph}</p>
+                <p>{repeatedParagraph}</p>
+                <p>{uniqueParagraph}</p>
+                <p>Buy now</p>
+                <p>Buy now</p>
+              </main>
+              <footer><p>Footer text should not be part of main content metrics.</p></footer>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.True(result.MainContentWordCount.HasValue);
+        Assert.True(result.MainContentWordCount.Value > 0);
+        Assert.True(result.WordCount > result.MainContentWordCount.Value);
+        Assert.Equal(5, result.MainContentParagraphCount);
+        Assert.Equal(1, result.RepeatedMainContentParagraphCount);
+    }
+
+    [Fact]
+    public void FallsBackToBodyWhenNoMainLandmarkExists()
+    {
+        const string html = """
+            <html><body>
+              <nav><p>Navigation should be excluded.</p></nav>
+              <p>The body contains readable content for this page.</p>
+              <footer><p>Footer should be excluded.</p></footer>
+            </body></html>
+            """;
+
+        var result = _parser.Parse(html, new Uri("https://example.com"));
+
+        Assert.Equal(7, result.MainContentWordCount);
+        Assert.Equal(1, result.MainContentParagraphCount);
+        Assert.Equal(0, result.RepeatedMainContentParagraphCount);
+    }
+
+    [Fact]
     public void DeduplicatesLinksAndImagesAfterUrlNormalization()
     {
         const string html = """

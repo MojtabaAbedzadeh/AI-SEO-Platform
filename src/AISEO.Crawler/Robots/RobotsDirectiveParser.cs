@@ -50,13 +50,22 @@ public static class RobotsDirectiveParser
 
         var noIndex = directives.Contains("noindex") || directives.Contains("none");
         var noFollow = directives.Contains("nofollow") || directives.Contains("none");
-        var effective = directives.Count == 0
-            ? string.Empty
-            : string.Join(',', new[]
-            {
-                noIndex ? "noindex" : directives.Contains("index") ? "index" : null,
-                noFollow ? "nofollow" : directives.Contains("follow") ? "follow" : null
-            }.Where(value => value is not null));
+        var effectiveDirectives = new List<string>();
+        if (noIndex)
+            effectiveDirectives.Add("noindex");
+        else if (directives.Contains("index"))
+            effectiveDirectives.Add("index");
+
+        if (noFollow)
+            effectiveDirectives.Add("nofollow");
+        else if (directives.Contains("follow"))
+            effectiveDirectives.Add("follow");
+
+        effectiveDirectives.AddRange(directives
+            .Where(directive => directive is not ("index" or "follow" or "noindex" or "nofollow" or "none"))
+            .OrderBy(directive => directive, StringComparer.OrdinalIgnoreCase));
+
+        var effective = string.Join(',', effectiveDirectives);
 
         return new RobotsDirectiveSet(
             directives.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray(),

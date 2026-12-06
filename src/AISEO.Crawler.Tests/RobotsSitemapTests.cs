@@ -246,6 +246,32 @@ public sealed class RobotsSitemapTests
     }
 
     [Fact]
+    public async Task ResourceFetchChecksRobotsPolicyBeforeFollowingRedirect()
+    {
+        var factory = new RecordingHandlerFactory(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/start")
+            {
+                return new HttpResponseMessage(HttpStatusCode.Redirect)
+                {
+                    Headers = { Location = new Uri("/private", UriKind.Relative) }
+                };
+            }
+
+            return XmlResponse("<urlset />");
+        });
+        var client = CreateClient(factory);
+
+        var result = await client.FetchResourceAsync(
+            "https://example.com/start",
+            targetPolicy: uri => uri.AbsolutePath != "/private");
+
+        Assert.False(result.Success);
+        Assert.Equal("ROBOTS_DISALLOWED", result.ErrorCode);
+        Assert.Equal(1, factory.Created);
+    }
+
+    [Fact]
     public void PageParserCombinesMetaAndAgentSpecificXRobotsDirectives()
     {
         const string html = """

@@ -158,6 +158,15 @@ public sealed class DurableCrawlWorker(
                        robotsPolicy.IsAllowed(uri, _options.UserAgent));
             if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
             {
+                if (fetch.ErrorCode == "ROBOTS_DISALLOWED")
+                {
+                    await RecordSkippedAsync(
+                        db, tenantId, item, "ROBOTS_DISALLOWED",
+                        fetch.ErrorMessage ?? "A redirect target was disallowed by robots policy.",
+                        cancellationToken);
+                    return;
+                }
+
                 await RecordFailureAsync(
                     db, tenantId, item,
                     fetch.ErrorCode ?? "FETCH_FAILED",

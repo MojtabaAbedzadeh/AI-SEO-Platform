@@ -1,4 +1,5 @@
 using System.Net;
+using AISEO.Application.SeoScoring.Models;
 using AISEO.Application.SeoScoring.Services;
 using AISEO.Crawler.Parsing;
 using AISEO.Worker;
@@ -49,6 +50,35 @@ public sealed class CrawlSeoScoreMapperTests
         Assert.Equal(100m, result.OverallScore);
         Assert.Equal(70, result.CoveragePercent);
         Assert.Equal("1.2.0", result.ScoringVersion);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, SeoIssueSeverity.High)]
+    [InlineData(HttpStatusCode.Gone, SeoIssueSeverity.High)]
+    [InlineData(HttpStatusCode.InternalServerError, SeoIssueSeverity.Critical)]
+    public void PreservesAndScoresNonSuccessHttpStatusCodes(
+        HttpStatusCode statusCode,
+        SeoIssueSeverity expectedSeverity)
+    {
+        const string html = """
+            <html>
+              <head><title>Server response</title></head>
+              <body><main><h1>Response body</h1><p>The server returned an HTML error page.</p></main></body>
+            </html>
+            """;
+
+        var analysis = new HtmlPageParser().Parse(
+            html,
+            new Uri("https://example.com/missing"),
+            statusCode);
+
+        var input = CrawlSeoScoreMapper.FromAnalysis(analysis);
+        var result = SeoScoringService.CreateDefault().Score(input);
+        var httpIssue = Assert.Single(result.Issues.Where(issue => issue.Code == "HTTP_STATUS"));
+
+        Assert.Equal((int)statusCode, input.StatusCode);
+        Assert.Equal(expectedSeverity, httpIssue.Severity);
+        Assert.Contains(((int)statusCode).ToString(), httpIssue.Message);
     }
 
     [Fact]

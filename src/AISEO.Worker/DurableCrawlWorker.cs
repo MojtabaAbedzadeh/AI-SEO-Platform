@@ -6,6 +6,9 @@ using AISEO.Application.SeoScoring.Models;
 using AISEO.Application.SeoScoring.Services;
 using AISEO.Crawler.Http;
 using AISEO.Crawler.Parsing;
+using AISEO.Crawler.Robots;
+using AISEO.Crawler.Sitemaps;
+using AISEO.Crawler.Frontier;
 using AISEO.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +24,8 @@ public sealed class DurableCrawlWorker(
     IServiceScopeFactory scopeFactory,
     SafeCrawlerHttpClient httpClient,
     HtmlPageParser parser,
+    RobotsTxtService robotsTxtService,
+    SitemapDiscoveryService sitemapDiscoveryService,
     SeoScoringService seoScoringService,
     IOptions<CrawlWorkerOptions> options,
     ILogger<DurableCrawlWorker> logger) : BackgroundService
@@ -106,6 +111,46 @@ public sealed class DurableCrawlWorker(
 
         try
         {
+            var requestedUri = new Uri(item.Url, UriKind.Absolute);
+            var robotsPolicy = await robotsTxtService.GetPolicyAsync(requestedUri, cancellationToken);
+            var robotsDecision = CrawlAdmissionPolicy.EvaluatePage(
+                requestedUri, robotsPolicy, _options.UserAgent);
+
+            logger.LogInformation(
+                "Robots policy for {Origin}: status={RobotsStatus}, decision={Decision}, matchedRule={MatchedRule}.",
+                requestedUri.GetLeftPart(UriPartial.Authority),
+                robotsPolicy.Status,
+                robotsDecision.Reason,
+                robotsDecision.MatchedRule);
+
+            var sitemapResult = await sitemapDiscoveryService.DiscoverAsync(
+                requestedUri, robotsPolicy, _options.UserAgent, cancellationToken);
+            if (sitemapResult.Urls.Count > 0 && _options.MaxDepth > 0)
+            {
+                await EnqueueSitemapUrlsAsync(
+                    db, tenantId, item, sitemapResult, robotsPolicy, cancellationToken);
+            }
+
+            logger.LogInformation(
+                "Sitemap discovery for {Origin}: sitemaps={SitemapsFetched}, urls={UrlCount}, rejected={RejectedCount}, errors={ErrorCount}.",
+                requestedUri.GetLeftPart(UriPartial.Authority),
+                sitemapResult.SitemapsFetched,
+                sitemapResult.Urls.Count,
+                sitemapResult.RejectedCount,
+                sitemapResult.Errors.Count);
+
+            if (!robotsDecision.IsAllowed)
+            {
+                await RecordSkippedAsync(
+                    db,
+                    tenantId,
+                    item,
+                    "ROBOTS_DISALLOWED",
+                    $"robots.txt status={robotsPolicy.Status}; {robotsDecision.Reason}; {robotsDecision.MatchedRule ?? "No matching Allow rule."}",
+                    cancellationToken);
+                return;
+            }
+
             var fetch = await httpClient.FetchAsync(item.Url, cancellationToken);
             if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
             {
@@ -119,7 +164,14 @@ public sealed class DurableCrawlWorker(
             }
 
             var html = Encoding.UTF8.GetString(fetch.Content);
-            var analysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode);
+            var parsedAnalysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode, fetch.XRobotsTagValues);
+            var analysis = parsedAnalysis with
+            {
+                RobotsAllowed = true,
+                RobotsPolicyStatus = robotsPolicy.Status,
+                RobotsDecision = $"{robotsDecision.Reason}: {robotsDecision.MatchedRule}",
+                DiscoverySource = item.DiscoverySource
+            };
             var seoScore = seoScoringService.Score(CrawlSeoScoreMapper.FromAnalysis(analysis));
 
             await WithTenantConnectionAsync(
@@ -184,7 +236,7 @@ public sealed class DurableCrawlWorker(
                         }
 
                         await EnqueueDiscoveredLinksAsync(
-                            connection, completionTransaction, tenantId, item, analysis, cancellationToken);
+                            connection, completionTransaction, tenantId, item, analysis, robotsPolicy, cancellationToken);
 
                         var updated = await ExecuteInTransactionAsync(connection, completionTransaction, """
                             UPDATE dbo.crawl_queue
@@ -242,7 +294,7 @@ public sealed class DurableCrawlWorker(
                                             SELECT 1 FROM dbo.crawl_queue
                                             WHERE tenant_id = @tenantId
                                               AND crawl_run_id = @crawlRunId
-                                              AND status = N'completed'
+                                              AND status IN (N'completed', N'skipped')
                                         )
                                         THEN N'completed_with_errors'
                                         ELSE N'failed'
@@ -319,7 +371,7 @@ public sealed class DurableCrawlWorker(
                 lease_expires_at = DATEADD(SECOND, @leaseSeconds, SYSUTCDATETIME()),
                 started_at = COALESCE(started_at, SYSUTCDATETIME())
             OUTPUT inserted.id, inserted.site_id, inserted.crawl_run_id, inserted.url,
-                   inserted.depth, inserted.attempt_count, inserted.lease_token;
+                   inserted.depth, inserted.attempt_count, inserted.lease_token, inserted.discovery_source;
             """;
 
         AddParameter(command, "@tenantId", tenantId, DbType.Guid);
@@ -340,7 +392,8 @@ public sealed class DurableCrawlWorker(
                 reader.GetString(3),
                 reader.GetInt32(4),
                 reader.GetInt32(5),
-                reader.GetString(6));
+                reader.GetString(6),
+                reader.GetString(7));
         }
 
         {
@@ -403,6 +456,14 @@ public sealed class DurableCrawlWorker(
                     meta_description = @metaDescription,
                     canonical_url = @canonicalUrl,
                     robots = @robots,
+                    x_robots_tag = @xRobotsTag,
+                    effective_robots = @effectiveRobots,
+                    is_noindex = @isNoIndex,
+                    is_nofollow = @isNoFollow,
+                    robots_allowed = @robotsAllowed,
+                    robots_policy_status = @robotsPolicyStatus,
+                    robots_decision = @robotsDecision,
+                    discovery_source = @discoverySource,
                     language = @language,
                     word_count = @wordCount,
                     h1_count = @h1Count,
@@ -424,7 +485,9 @@ public sealed class DurableCrawlWorker(
                     (
                         id, tenant_id, site_id, crawl_queue_id, requested_url, final_url,
                         http_status, content_type, title, meta_description, canonical_url,
-                        robots, language, word_count, h1_count, h2_count,
+                        robots, x_robots_tag, effective_robots, is_noindex, is_nofollow,
+                        robots_allowed, robots_policy_status, robots_decision, discovery_source,
+                        language, word_count, h1_count, h2_count,
                         internal_link_count, external_link_count, images_missing_alt_count,
                         seo_score, seo_coverage_percent, seo_scoring_version, seo_score_json,
                         analysis_json, crawled_at
@@ -433,7 +496,9 @@ public sealed class DurableCrawlWorker(
                     (
                         @pageResultId, @tenantId, @siteId, @queueId, @requestedUrl, @finalUrl,
                         @httpStatus, @contentType, @title, @metaDescription, @canonicalUrl,
-                        @robots, @language, @wordCount, @h1Count, @h2Count,
+                        @robots, @xRobotsTag, @effectiveRobots, @isNoIndex, @isNoFollow,
+                        @robotsAllowed, @robotsPolicyStatus, @robotsDecision, @discoverySource,
+                        @language, @wordCount, @h1Count, @h2Count,
                         @internalLinkCount, @externalLinkCount, @imagesMissingAltCount,
                         @seoScore, @seoCoveragePercent, @seoScoringVersion, @seoScoreJson,
                         @analysisJson, SYSUTCDATETIME()
@@ -459,6 +524,14 @@ public sealed class DurableCrawlWorker(
             ("@metaDescription", analysis.MetaDescription, DbType.String),
             ("@canonicalUrl", Limit(analysis.CanonicalUrl, 2048), DbType.String),
             ("@robots", Limit(analysis.Robots, 500), DbType.String),
+            ("@xRobotsTag", Limit(analysis.XRobotsTag, 1000), DbType.String),
+            ("@effectiveRobots", Limit(analysis.EffectiveRobots, 500), DbType.String),
+            ("@isNoIndex", analysis.IsNoIndex, DbType.Boolean),
+            ("@isNoFollow", analysis.IsNoFollow, DbType.Boolean),
+            ("@robotsAllowed", analysis.RobotsAllowed, DbType.Boolean),
+            ("@robotsPolicyStatus", Limit(analysis.RobotsPolicyStatus, 24), DbType.String),
+            ("@robotsDecision", Limit(analysis.RobotsDecision, 1000), DbType.String),
+            ("@discoverySource", Limit(analysis.DiscoverySource, 32), DbType.String),
             ("@language", Limit(analysis.Language, 32), DbType.String),
             ("@wordCount", analysis.WordCount, DbType.Int32),
             ("@h1Count", analysis.H1Count, DbType.Int32),
@@ -622,15 +695,87 @@ public sealed class DurableCrawlWorker(
         }
     }
 
+    private async Task EnqueueSitemapUrlsAsync(
+        AppDbContext db,
+        Guid tenantId,
+        ClaimedCrawl item,
+        SitemapDiscoveryResult sitemapResult,
+        RobotsPolicy robotsPolicy,
+        CancellationToken cancellationToken)
+    {
+        if (_options.MaxDepth < 1 || sitemapResult.Urls.Count == 0)
+            return;
+
+        await WithTenantConnectionAsync(
+            db,
+            tenantId,
+            async connection =>
+            {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                try
+                {
+                    await EnqueueDiscoveredUrlsAsync(
+                        connection,
+                        transaction,
+                        tenantId,
+                        item,
+                        sitemapResult.Urls.Select(entry => (entry.Url, entry.SitemapUri)),
+                        depth: 1,
+                        discoverySource: "sitemap",
+                        robotsPolicy,
+                        cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return true;
+                }
+                catch
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    throw;
+                }
+            },
+            cancellationToken);
+    }
+
     private async Task EnqueueDiscoveredLinksAsync(
         System.Data.Common.DbConnection connection,
         System.Data.Common.DbTransaction transaction,
         Guid tenantId,
         ClaimedCrawl item,
         HtmlPageAnalysis analysis,
+        RobotsPolicy robotsPolicy,
         CancellationToken cancellationToken)
     {
-        if (item.Depth >= _options.MaxDepth)
+        if (item.Depth >= _options.MaxDepth || analysis.IsNoFollow)
+            return;
+
+        var siteOrigin = new Uri(item.Url, UriKind.Absolute);
+        var followableLinks = CrawlAdmissionPolicy.GetFollowableLinks(
+            analysis, siteOrigin, robotsPolicy, _options.UserAgent);
+
+        await EnqueueDiscoveredUrlsAsync(
+            connection,
+            transaction,
+            tenantId,
+            item,
+            followableLinks.Select(target => (target, new Uri(analysis.RequestedUrl))),
+            item.Depth + 1,
+            "html_link",
+            robotsPolicy,
+            cancellationToken);
+    }
+
+    private async Task EnqueueDiscoveredUrlsAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        Guid tenantId,
+        ClaimedCrawl item,
+        IEnumerable<(Uri Url, Uri Source)> discoveredUrls,
+        int depth,
+        string discoverySource,
+        RobotsPolicy robotsPolicy,
+        CancellationToken cancellationToken)
+    {
+        if (depth > _options.MaxDepth)
             return;
 
         // Serialize frontier expansion per run across worker processes so the
@@ -668,15 +813,16 @@ public sealed class DurableCrawlWorker(
             ("@siteId", item.SiteId, DbType.Guid),
             ("@crawlRunId", item.CrawlRunId, DbType.Guid));
         var currentCount = Convert.ToInt64(count);
-        var sourceUri = new Uri(analysis.RequestedUrl);
+        var siteOrigin = new Uri(item.Url, UriKind.Absolute);
 
-        foreach (var link in analysis.Links)
+        foreach (var (target, source) in discoveredUrls)
         {
             if (currentCount >= _options.MaxPagesPerSite)
                 break;
-            if (!link.IsInternal || link.IsNoFollow ||
-                !Uri.TryCreate(sourceUri, link.Url, out var target) ||
-                target.AbsoluteUri.Length > 2048)
+            if (!CrawlAdmissionPolicy.IsSameOrigin(siteOrigin, target) ||
+                !robotsPolicy.IsAllowed(target, _options.UserAgent) ||
+                target.AbsoluteUri.Length > 2048 ||
+                !string.IsNullOrEmpty(target.UserInfo))
                 continue;
 
             var normalizedUrl = NormalizeUrl(target);
@@ -685,9 +831,9 @@ public sealed class DurableCrawlWorker(
                 var inserted = await ExecuteInTransactionAsync(connection, transaction, """
                     INSERT dbo.crawl_queue
                         (id, tenant_id, site_id, crawl_run_id, url, normalized_url, discovered_from_url,
-                         depth, status, attempt_count, available_at, created_at)
+                         discovery_source, depth, status, attempt_count, available_at, created_at)
                     SELECT @id, @tenantId, @siteId, @crawlRunId, @url, @normalizedUrl, @sourceUrl,
-                           @depth, N'pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME()
+                           @discoverySource, @depth, N'pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME()
                     WHERE NOT EXISTS
                     (
                         SELECT 1 FROM dbo.crawl_queue
@@ -704,8 +850,9 @@ public sealed class DurableCrawlWorker(
                     ("@crawlRunId", item.CrawlRunId, DbType.Guid),
                     ("@url", target.AbsoluteUri, DbType.String),
                     ("@normalizedUrl", normalizedUrl, DbType.String),
-                    ("@sourceUrl", NormalizeUrl(sourceUri), DbType.String),
-                    ("@depth", item.Depth + 1, DbType.Int32));
+                    ("@sourceUrl", Limit(NormalizeUrl(source), 2048), DbType.String),
+                    ("@discoverySource", discoverySource, DbType.String),
+                    ("@depth", depth, DbType.Int32));
 
                 currentCount += inserted;
             }
@@ -714,6 +861,91 @@ public sealed class DurableCrawlWorker(
                 // Another worker won the race to insert this normalized URL.
             }
         }
+    }
+
+    private async Task RecordSkippedAsync(
+        AppDbContext db,
+        Guid tenantId,
+        ClaimedCrawl item,
+        string errorCode,
+        string errorMessage,
+        CancellationToken cancellationToken)
+    {
+        var safeMessage = errorMessage.Length <= 2000 ? errorMessage : errorMessage[..2000];
+
+        await WithTenantConnectionAsync(
+            db,
+            tenantId,
+            async connection =>
+            {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    UPDATE dbo.crawl_queue
+                    SET status = N'skipped',
+                        lease_token = NULL,
+                        lease_expires_at = NULL,
+                        last_error_code = @errorCode,
+                        last_error_message = @errorMessage,
+                        completed_at = SYSUTCDATETIME()
+                    WHERE id = @id
+                      AND tenant_id = @tenantId
+                      AND status = N'leased'
+                      AND lease_token = @leaseToken;
+
+                    IF @@ROWCOUNT = 1
+                    BEGIN
+                        UPDATE dbo.crawl_runs
+                        SET status = CASE
+                                WHEN EXISTS
+                                (
+                                    SELECT 1 FROM dbo.crawl_queue
+                                    WHERE tenant_id = @tenantId
+                                      AND crawl_run_id = @crawlRunId
+                                      AND status = N'failed'
+                                )
+                                THEN CASE
+                                    WHEN EXISTS
+                                    (
+                                        SELECT 1 FROM dbo.crawl_queue
+                                        WHERE tenant_id = @tenantId
+                                          AND crawl_run_id = @crawlRunId
+                                          AND status IN (N'completed', N'skipped')
+                                    )
+                                    THEN N'completed_with_errors'
+                                    ELSE N'failed'
+                                END
+                                ELSE N'completed'
+                            END,
+                            completed_at = SYSUTCDATETIME()
+                        WHERE id = @crawlRunId
+                          AND tenant_id = @tenantId
+                          AND site_id = @siteId
+                          AND status IN (N'queued', N'running')
+                          AND NOT EXISTS
+                          (
+                              SELECT 1 FROM dbo.crawl_queue
+                              WHERE tenant_id = @tenantId
+                                AND crawl_run_id = @crawlRunId
+                                AND status IN (N'pending', N'leased')
+                          );
+                    END;
+                    """,
+                    cancellationToken,
+                    ("@errorCode", errorCode, DbType.String),
+                    ("@errorMessage", safeMessage, DbType.String),
+                    ("@id", item.Id, DbType.Guid),
+                    ("@tenantId", tenantId, DbType.Guid),
+                    ("@leaseToken", item.LeaseToken, DbType.String),
+                    ("@crawlRunId", item.CrawlRunId, DbType.Guid),
+                    ("@siteId", item.SiteId, DbType.Guid));
+                await transaction.CommitAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken);
+
+        logger.LogInformation(
+            "Crawl item {QueueId} skipped by robots policy. Error {ErrorCode}; decision {Decision}.",
+            item.Id, errorCode, safeMessage);
     }
 
     private async Task RecordFailureAsync(
@@ -821,7 +1053,7 @@ public sealed class DurableCrawlWorker(
 
         return errorCode is not ("INVALID_URL" or "UNSUPPORTED_URL" or
             "NON_PUBLIC_HOST" or "NON_PUBLIC_ADDRESS" or "NON_PUBLIC_DNS_ANSWER" or
-            "PORT_NOT_ALLOWED" or "UNSUPPORTED_CONTENT_TYPE");
+            "PORT_NOT_ALLOWED" or "UNSUPPORTED_CONTENT_TYPE" or "ROBOTS_DISALLOWED");
     }
 
     private static async Task<T> WithTenantConnectionAsync<T>(
@@ -947,5 +1179,6 @@ public sealed class DurableCrawlWorker(
         string Url,
         int Depth,
         int AttemptCount,
-        string LeaseToken);
+        string LeaseToken,
+        string DiscoverySource);
 }

@@ -83,7 +83,8 @@ public sealed class HtmlPageParser
         string html,
         Uri pageUri,
         HttpStatusCode? statusCode = null,
-        IEnumerable<string>? xRobotsTagValues = null)
+        IEnumerable<string>? xRobotsTagValues = null,
+        string userAgent = "AISEO-Crawler")
     {
         ArgumentNullException.ThrowIfNull(html);
         ArgumentNullException.ThrowIfNull(pageUri);
@@ -100,7 +101,7 @@ public sealed class HtmlPageParser
             {
                 var name = Normalize(element.GetAttribute("name"));
                 return name.Equals("robots", StringComparison.OrdinalIgnoreCase) ||
-                       name.Equals("AISEO-Crawler", StringComparison.OrdinalIgnoreCase);
+                       userAgent.Contains(name, StringComparison.OrdinalIgnoreCase);
             })
             .Select(element => Normalize(element.GetAttribute("content")))
             .Where(value => value.Length > 0)
@@ -110,7 +111,7 @@ public sealed class HtmlPageParser
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Select(value => value.Trim())
             .ToArray();
-        var directives = RobotsDirectiveParser.Parse(metaRobotsValues, xRobotsValues);
+        var directives = RobotsDirectiveParser.Parse(metaRobotsValues, xRobotsValues, userAgent);
         var language = Normalize(document.DocumentElement?.GetAttribute("lang"));
         var canonicalUrl = ResolveUrl(pageUri, document.QuerySelector("link[rel~='canonical' i]")?.GetAttribute("href")) ?? string.Empty;
 

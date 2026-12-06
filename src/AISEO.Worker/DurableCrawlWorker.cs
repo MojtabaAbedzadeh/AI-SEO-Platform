@@ -164,7 +164,7 @@ public sealed class DurableCrawlWorker(
             }
 
             var html = Encoding.UTF8.GetString(fetch.Content);
-            var parsedAnalysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode, fetch.XRobotsTagValues);
+            var parsedAnalysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode, fetch.XRobotsTagValues, _options.UserAgent);
             var analysis = parsedAnalysis with
             {
                 RobotsAllowed = true,

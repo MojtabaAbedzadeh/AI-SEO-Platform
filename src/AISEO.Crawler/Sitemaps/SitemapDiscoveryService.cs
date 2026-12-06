@@ -116,7 +116,10 @@ public sealed class SitemapDiscoveryService(
             }
 
             var fetch = await httpClient.FetchResourceAsync(
-                sitemapUri.AbsoluteUri, _options.MaxResponseBytes, cancellationToken);
+                sitemapUri.AbsoluteUri,
+                _options.MaxResponseBytes,
+                cancellationToken,
+                uri => IsSameOrigin(origin, uri) && robotsPolicy.IsAllowed(uri, userAgent));
             if (!fetch.Success || fetch.Content is null)
             {
                 errors.Add($"{sitemapUri.AbsoluteUri}: {fetch.ErrorCode ?? "SITEMAP_FETCH_FAILED"}");

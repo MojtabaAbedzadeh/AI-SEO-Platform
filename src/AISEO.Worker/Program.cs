@@ -1,6 +1,8 @@
 using AISEO.Application.SeoScoring.Services;
 using AISEO.Crawler.Http;
 using AISEO.Crawler.Parsing;
+using AISEO.Crawler.Robots;
+using AISEO.Crawler.Sitemaps;
 using AISEO.Crawler.Security;
 using AISEO.Infrastructure.Persistence;
 using AISEO.Worker;
@@ -22,6 +24,10 @@ builder.Services.AddSingleton<CrawlTargetValidator>();
 builder.Services.AddSingleton<IPinnedHttpMessageHandlerFactory, PinnedSocketsHttpMessageHandlerFactory>();
 builder.Services.AddSingleton<SafeCrawlerHttpClient>();
 builder.Services.AddSingleton<HtmlPageParser>();
+builder.Services.AddSingleton<RobotsTxtParser>();
+builder.Services.AddSingleton<RobotsTxtService>();
+builder.Services.AddSingleton<SitemapXmlParser>();
+builder.Services.AddSingleton<SitemapDiscoveryService>();
 builder.Services.AddSingleton(SeoScoringService.CreateDefault());
 builder.Services.AddHostedService<DurableCrawlWorker>();
 

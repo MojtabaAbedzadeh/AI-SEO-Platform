@@ -151,7 +151,11 @@ public sealed class DurableCrawlWorker(
                 return;
             }
 
-            var fetch = await httpClient.FetchAsync(item.Url, cancellationToken);
+            var fetch = await httpClient.FetchAsync(
+                item.Url,
+                cancellationToken,
+                uri => CrawlAdmissionPolicy.IsSameOrigin(requestedUri, uri) &&
+                       robotsPolicy.IsAllowed(uri, _options.UserAgent));
             if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
             {
                 await RecordFailureAsync(

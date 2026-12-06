@@ -29,13 +29,40 @@ public sealed record CrawlTargetValidationResult(
 }
 
 /// <summary>
-/// Validates crawl destinations against SSRF targets. Call immediately before
-/// each network connection and revalidate every redirect. A future HTTP
-/// transport must pin the connection to one of ResolvedAddresses to prevent
-/// DNS rebinding between validation and connection.
+/// Validates crawl destinations against SSRF targets. Every DNS answer must
+/// pass the address policy. Redirect targets must be validated independently.
+/// The HTTP transport must pin each connection to one of ResolvedAddresses.
 /// </summary>
 public sealed class CrawlTargetValidator(IDnsResolver dnsResolver)
 {
+    private static readonly IPAddress Ipv6GlobalUnicastPrefix = IPAddress.Parse("2000::");
+
+    // Conservative denylist within the global-unicast allocation. The complete
+    // 2001::/23 IETF assignment block is denied rather than trying to support
+    // individual protocol anycast and special-purpose exceptions.
+    private static readonly (IPAddress Network, int PrefixLength)[] NonPublicIpv6Prefixes =
+    [
+        (IPAddress.Parse("2001::"), 23),
+        (IPAddress.Parse("2001:db8::"), 32),
+        (IPAddress.Parse("2002::"), 16),
+        (IPAddress.Parse("2620:4f:8000::"), 48),
+        (IPAddress.Parse("2d00::"), 8),
+        (IPAddress.Parse("2e00::"), 7),
+        (IPAddress.Parse("3000::"), 5),
+        (IPAddress.Parse("3800::"), 6),
+        (IPAddress.Parse("3c00::"), 7),
+        (IPAddress.Parse("3e00::"), 8),
+        (IPAddress.Parse("3f00::"), 9),
+        (IPAddress.Parse("3f80::"), 10),
+        (IPAddress.Parse("3fc0::"), 11),
+        (IPAddress.Parse("3fe0::"), 12),
+        (IPAddress.Parse("3ff0::"), 13),
+        (IPAddress.Parse("3ff8::"), 14),
+        (IPAddress.Parse("3ffc::"), 15),
+        (IPAddress.Parse("3ffe::"), 16),
+        (IPAddress.Parse("3fff::"), 20)
+    ];
+
     public async Task<CrawlTargetValidationResult> ValidateAsync(
         string? input,
         CancellationToken cancellationToken = default)
@@ -78,15 +105,19 @@ public sealed class CrawlTargetValidator(IDnsResolver dnsResolver)
             return CrawlTargetValidationResult.Reject("DNS_NO_ADDRESSES", "The target hostname did not resolve to an IP address.");
 
         // Reject the entire host if even one answer is non-public. This avoids
-        // selecting a public answer while a private answer remains available.
+        // selecting a public answer while a private or special-use answer remains.
         if (addresses.Any(address => !IsPublicAddress(address)))
-            return CrawlTargetValidationResult.Reject("NON_PUBLIC_DNS_ANSWER", "The hostname resolves to a private or reserved address.");
+            return CrawlTargetValidationResult.Reject("NON_PUBLIC_DNS_ANSWER", "The hostname resolves to a private, reserved or special-use address.");
 
         return CrawlTargetValidationResult.Allow(uri, addresses);
     }
 
     public static bool IsPublicAddress(IPAddress address)
     {
+        ArgumentNullException.ThrowIfNull(address);
+
+        // Normalize mapped addresses before applying the IPv4 policy. This
+        // prevents IPv4-mapped IPv6 from bypassing IPv4 private-range checks.
         if (address.IsIPv4MappedToIPv6)
             address = address.MapToIPv4();
 
@@ -124,14 +155,42 @@ public sealed class CrawlTargetValidator(IDnsResolver dnsResolver)
 
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            // IPv6 unique-local fc00::/7 and documentation 2001:db8::/32.
-            var uniqueLocal = (bytes[0] & 0xFE) == 0xFC;
-            var documentation = bytes[0] == 0x20 && bytes[1] == 0x01 &&
-                                bytes[2] == 0x0D && bytes[3] == 0xB8;
-            return !uniqueLocal && !documentation;
+            // IANA defines 2000::/3 as the currently assignable IPv6
+            // global-unicast space. All other IPv6 address space is denied.
+            if (!IsInPrefix(address, Ipv6GlobalUnicastPrefix, 3))
+                return false;
+
+            // Deny IANA special-purpose and reserved allocations within
+            // 2000::/3, including documentation, 6to4, protocol assignments,
+            // AS112, and the unallocated high-end portions of the GUA block.
+            return !NonPublicIpv6Prefixes.Any(prefix =>
+                IsInPrefix(address, prefix.Network, prefix.PrefixLength));
         }
 
         return false;
+    }
+
+    private static bool IsInPrefix(IPAddress address, IPAddress network, int prefixLength)
+    {
+        var addressBytes = address.GetAddressBytes();
+        var networkBytes = network.GetAddressBytes();
+
+        if (addressBytes.Length != networkBytes.Length)
+            return false;
+
+        var wholeBytes = prefixLength / 8;
+        for (var index = 0; index < wholeBytes; index++)
+        {
+            if (addressBytes[index] != networkBytes[index])
+                return false;
+        }
+
+        var remainingBits = prefixLength % 8;
+        if (remainingBits == 0)
+            return true;
+
+        var mask = (byte)(0xFF << (8 - remainingBits));
+        return (addressBytes[wholeBytes] & mask) == (networkBytes[wholeBytes] & mask);
     }
 
     private static bool IsBlockedHostName(string host) =>

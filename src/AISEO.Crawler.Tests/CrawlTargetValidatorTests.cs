@@ -56,6 +56,19 @@ public sealed class CrawlTargetValidatorTests
     }
 
     [Fact]
+    public async Task RejectsHostWhenAnyDnsAnswerIsNonGlobalIpv6()
+    {
+        var validator = new CrawlTargetValidator(new FakeDnsResolver(
+            IPAddress.Parse("2606:4700:4700::1111"),
+            IPAddress.Parse("2001:db8::1")));
+
+        var result = await validator.ValidateAsync("https://mixed-ipv6.example");
+
+        Assert.False(result.IsAllowed);
+        Assert.Equal("NON_PUBLIC_DNS_ANSWER", result.ErrorCode);
+    }
+
+    [Fact]
     public async Task RejectsHostWhenDnsReturnsNoAddresses()
     {
         var validator = new CrawlTargetValidator(new FakeDnsResolver());
@@ -73,6 +86,37 @@ public sealed class CrawlTargetValidatorTests
     [InlineData("224.0.0.1", false)]
     [InlineData("2001:db8::1", false)]
     [InlineData("2606:4700:4700::1111", true)]
+    [InlineData("2001:4860:4860::8888", true)]
+    [InlineData("2001:200::1", true)]
+    [InlineData("::", false)]
+    [InlineData("::1", false)]
+    [InlineData("::ffff:10.0.0.1", false)]
+    [InlineData("::ffff:93.184.216.34", true)]
+    [InlineData("64:ff9b::c000:201", false)]
+    [InlineData("64:ff9b:1::1", false)]
+    [InlineData("100::1", false)]
+    [InlineData("100:0:0:1::1", false)]
+    [InlineData("2001::1", false)]
+    [InlineData("2001:2::1", false)]
+    [InlineData("2001:20::1", false)]
+    [InlineData("2002:c000:0201::1", false)]
+    [InlineData("2620:4f:8000::1", false)]
+    [InlineData("3fff::1", false)]
+    [InlineData("5f00::1", false)]
+    [InlineData("2d00::1", false)]
+    [InlineData("2e00::1", false)]
+    [InlineData("3000::1", false)]
+    [InlineData("3800::1", false)]
+    [InlineData("3c00::1", false)]
+    [InlineData("3e00::1", false)]
+    [InlineData("3f00::1", false)]
+    [InlineData("3f80::1", false)]
+    [InlineData("3fc0::1", false)]
+    [InlineData("3fe0::1", false)]
+    [InlineData("3ff0::1", false)]
+    [InlineData("3ff8::1", false)]
+    [InlineData("3ffc::1", false)]
+    [InlineData("3ffe::1", false)]
     public void ClassifiesIpAddressRanges(string ip, bool expected)
     {
         Assert.Equal(expected, CrawlTargetValidator.IsPublicAddress(IPAddress.Parse(ip)));

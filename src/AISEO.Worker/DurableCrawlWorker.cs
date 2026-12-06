@@ -139,6 +139,14 @@ public sealed class DurableCrawlWorker(
                 sitemapResult.RejectedCount,
                 sitemapResult.Errors.Count);
 
+            foreach (var sitemapError in sitemapResult.Errors)
+            {
+                logger.LogWarning(
+                    "Sitemap discovery issue for {Origin}: {Error}.",
+                    requestedUri.GetLeftPart(UriPartial.Authority),
+                    sitemapError);
+            }
+
             if (!robotsDecision.IsAllowed)
             {
                 await RecordSkippedAsync(
@@ -758,12 +766,28 @@ public sealed class DurableCrawlWorker(
         RobotsPolicy robotsPolicy,
         CancellationToken cancellationToken)
     {
-        if (item.Depth >= _options.MaxDepth || analysis.IsNoFollow)
+        if (item.Depth >= _options.MaxDepth)
             return;
+
+        if (analysis.IsNoFollow)
+        {
+            logger.LogInformation(
+                "Outgoing links were not enqueued because page-level nofollow applies to {Url}.",
+                analysis.RequestedUrl);
+            return;
+        }
 
         var siteOrigin = new Uri(item.Url, UriKind.Absolute);
         var followableLinks = CrawlAdmissionPolicy.GetFollowableLinks(
             analysis, siteOrigin, robotsPolicy, _options.UserAgent);
+        var rejectedLinkCount = Math.Max(0, analysis.Links.Count - followableLinks.Count);
+        if (rejectedLinkCount > 0)
+        {
+            logger.LogInformation(
+                "Skipped {RejectedLinkCount} outgoing links due to origin, rel=nofollow or robots policy on {Url}.",
+                rejectedLinkCount,
+                analysis.RequestedUrl);
+        }
 
         await EnqueueDiscoveredUrlsAsync(
             connection,

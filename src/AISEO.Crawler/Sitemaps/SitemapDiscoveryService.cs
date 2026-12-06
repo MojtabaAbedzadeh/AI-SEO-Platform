@@ -20,13 +20,14 @@ public sealed record SitemapDiscoveryResult(
 /// </summary>
 public sealed class SitemapDiscoveryService(
     SafeCrawlerHttpClient httpClient,
-    SitemapXmlParser parser)
+    SitemapXmlParser parser,
+    SitemapDiscoveryOptions? options = null)
 {
     public const int MaximumSitemapBytes = 2 * 1024 * 1024;
     public const int MaximumSitemapsPerOrigin = 10;
     public const int MaximumUrlsPerOrigin = 10_000;
 
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(20);
+    private readonly SitemapDiscoveryOptions _options = options ?? new SitemapDiscoveryOptions();
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
 
@@ -36,6 +37,7 @@ public sealed class SitemapDiscoveryService(
         string userAgent = "AISEO-Crawler",
         CancellationToken cancellationToken = default)
     {
+        _options.Validate();
         ArgumentNullException.ThrowIfNull(pageUri);
         ArgumentNullException.ThrowIfNull(robotsPolicy);
 
@@ -52,7 +54,10 @@ public sealed class SitemapDiscoveryService(
                 return cached.Result;
 
             var result = await DiscoverCoreAsync(origin, robotsPolicy, userAgent, cancellationToken);
-            _cache[key] = new CacheEntry(result, DateTimeOffset.UtcNow.Add(CacheDuration));
+            var cacheMinutes = result.Errors.Count == 0
+                ? _options.CacheMinutes
+                : Math.Min(5, _options.CacheMinutes);
+            _cache[key] = new CacheEntry(result, DateTimeOffset.UtcNow.Add(TimeSpan.FromMinutes(cacheMinutes)));
             return result;
         }
         finally
@@ -67,7 +72,7 @@ public sealed class SitemapDiscoveryService(
         string userAgent,
         CancellationToken cancellationToken)
     {
-        var pending = new Queue<Uri>();
+        var pending = new Queue<(Uri Url, int Depth)>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var urls = new Dictionary<string, SitemapUrlEntry>(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
@@ -88,15 +93,15 @@ public sealed class SitemapDiscoveryService(
             }
 
             if (visited.Add(Normalize(sitemap)))
-                pending.Enqueue(sitemap);
+                pending.Enqueue((sitemap, 0));
         }
 
         while (pending.Count > 0 &&
-               fetched < MaximumSitemapsPerOrigin &&
-               urls.Count < MaximumUrlsPerOrigin)
+               fetched < _options.MaxSitemapsPerOrigin &&
+               urls.Count < _options.MaxUrlsPerOrigin)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var sitemapUri = pending.Dequeue();
+            var (sitemapUri, indexDepth) = pending.Dequeue();
 
             if (!robotsPolicy.IsAllowed(sitemapUri, userAgent))
             {
@@ -105,7 +110,7 @@ public sealed class SitemapDiscoveryService(
             }
 
             var fetch = await httpClient.FetchResourceAsync(
-                sitemapUri.AbsoluteUri, MaximumSitemapBytes, cancellationToken);
+                sitemapUri.AbsoluteUri, _options.MaxResponseBytes, cancellationToken);
             if (!fetch.Success || fetch.Content is null)
             {
                 errors.Add($"{sitemapUri.AbsoluteUri}: {fetch.ErrorCode ?? "SITEMAP_FETCH_FAILED"}");
@@ -123,7 +128,7 @@ public sealed class SitemapDiscoveryService(
             try
             {
                 document = parser.Parse(Encoding.UTF8.GetString(fetch.Content),
-                    Math.Min(SitemapXmlParser.MaximumEntriesPerDocument, MaximumUrlsPerOrigin));
+                    Math.Min(SitemapXmlParser.MaximumEntriesPerDocument, _options.MaxUrlsPerOrigin));
             }
             catch (Exception exception) when (exception is System.Xml.XmlException or InvalidOperationException)
             {
@@ -145,19 +150,20 @@ public sealed class SitemapDiscoveryService(
 
                 if (document.Kind == SitemapDocumentKind.Index)
                 {
-                    if (visited.Count >= MaximumSitemapsPerOrigin)
+                    if (indexDepth >= _options.MaxIndexDepth ||
+                        visited.Count >= _options.MaxSitemapsPerOrigin)
                     {
                         rejected++;
                         continue;
                     }
 
                     if (visited.Add(Normalize(location)))
-                        pending.Enqueue(location);
+                        pending.Enqueue((location, indexDepth + 1));
                     continue;
                 }
 
                 var normalized = Normalize(location);
-                if (urls.Count < MaximumUrlsPerOrigin)
+                if (urls.Count < _options.MaxUrlsPerOrigin)
                     urls.TryAdd(normalized, new SitemapUrlEntry(location, sitemapUri));
             }
         }

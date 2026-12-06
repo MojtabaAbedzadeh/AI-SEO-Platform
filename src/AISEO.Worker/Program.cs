@@ -25,8 +25,12 @@ builder.Services.AddSingleton<IPinnedHttpMessageHandlerFactory, PinnedSocketsHtt
 builder.Services.AddSingleton<SafeCrawlerHttpClient>();
 builder.Services.AddSingleton<HtmlPageParser>();
 builder.Services.AddSingleton<RobotsTxtParser>();
+builder.Services.AddSingleton(sp =>
+    builder.Configuration.GetSection("RobotsTxt").Get<RobotsTxtOptions>() ?? new RobotsTxtOptions());
 builder.Services.AddSingleton<RobotsTxtService>();
 builder.Services.AddSingleton<SitemapXmlParser>();
+builder.Services.AddSingleton(sp =>
+    builder.Configuration.GetSection("SitemapDiscovery").Get<SitemapDiscoveryOptions>() ?? new SitemapDiscoveryOptions());
 builder.Services.AddSingleton<SitemapDiscoveryService>();
 builder.Services.AddSingleton(SeoScoringService.CreateDefault());
 builder.Services.AddHostedService<DurableCrawlWorker>();

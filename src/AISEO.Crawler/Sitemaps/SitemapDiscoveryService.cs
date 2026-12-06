@@ -86,6 +86,12 @@ public sealed class SitemapDiscoveryService(
                          new Uri(origin, "/sitemap_index.xml")
                      }))
         {
+            if (visited.Count >= _options.MaxSitemapsPerOrigin)
+            {
+                rejected++;
+                continue;
+            }
+
             if (!IsSameOrigin(origin, sitemap) || !robotsPolicy.IsAllowed(sitemap, userAgent))
             {
                 rejected++;
@@ -114,6 +120,13 @@ public sealed class SitemapDiscoveryService(
             if (!fetch.Success || fetch.Content is null)
             {
                 errors.Add($"{sitemapUri.AbsoluteUri}: {fetch.ErrorCode ?? "SITEMAP_FETCH_FAILED"}");
+                continue;
+            }
+
+            if (fetch.FinalUri is null || !IsSameOrigin(origin, fetch.FinalUri))
+            {
+                rejected++;
+                errors.Add($"{sitemapUri.AbsoluteUri}: CROSS_ORIGIN_SITEMAP_REDIRECT");
                 continue;
             }
 

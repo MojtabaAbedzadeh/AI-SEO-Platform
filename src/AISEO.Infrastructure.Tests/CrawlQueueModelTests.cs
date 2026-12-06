@@ -25,6 +25,8 @@ public sealed class CrawlQueueModelTests
         Assert.Equal("crawl_queue", entity!.GetTableName());
         Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.TenantId)));
         Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.SiteId)));
+        Assert.NotNull(entity.FindProperty(nameof(CrawlQueueEntry.DiscoverySource)));
+        Assert.Equal("seed", entity.FindProperty(nameof(CrawlQueueEntry.DiscoverySource))!.GetDefaultValue());
         Assert.False(entity.FindProperty(nameof(CrawlQueueEntry.CrawlRunId))!.IsNullable);
         Assert.Contains(entity.GetForeignKeys(), foreignKey =>
             foreignKey.IsRequired &&

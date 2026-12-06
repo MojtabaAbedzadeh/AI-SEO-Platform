@@ -184,13 +184,14 @@ public sealed class DurableCrawlWorker(
                 return;
             }
 
+            var finalRobotsDecision = robotsPolicy.Evaluate(fetch.FinalUri, _options.UserAgent);
             var html = Encoding.UTF8.GetString(fetch.Content);
             var parsedAnalysis = parser.Parse(html, fetch.FinalUri, fetch.StatusCode, fetch.XRobotsTagValues, _options.UserAgent);
             var analysis = parsedAnalysis with
             {
-                RobotsAllowed = true,
+                RobotsAllowed = finalRobotsDecision.IsAllowed,
                 RobotsPolicyStatus = robotsPolicy.Status,
-                RobotsDecision = $"{robotsDecision.Reason}: {robotsDecision.MatchedRule}",
+                RobotsDecision = $"requested={robotsDecision.Reason}:{robotsDecision.MatchedRule}; final={finalRobotsDecision.Reason}:{finalRobotsDecision.MatchedRule}",
                 DiscoverySource = item.DiscoverySource
             };
             var seoScore = seoScoringService.Score(CrawlSeoScoreMapper.FromAnalysis(analysis));

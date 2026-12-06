@@ -300,6 +300,18 @@ public sealed class RobotsSitemapTests
     }
 
     [Fact]
+    public void RobotsDirectiveParserRetainsNonIndexingDirectives()
+    {
+        var result = RobotsDirectiveParser.Parse(
+            new[] { "index, follow, noarchive, max-snippet:0" },
+            Array.Empty<string>());
+
+        Assert.Equal("index,follow,max-snippet:0,noarchive", result.EffectiveValue);
+        Assert.False(result.NoIndex);
+        Assert.False(result.NoFollow);
+    }
+
+    [Fact]
     public void CrawlAdmissionPolicyBlocksRobotsPathsAndPageLevelNofollowLinks()
     {
         var robotsPolicy = new RobotsTxtParser().Parse("""

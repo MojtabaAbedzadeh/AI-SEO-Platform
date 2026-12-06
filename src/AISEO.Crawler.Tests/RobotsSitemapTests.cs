@@ -44,7 +44,7 @@ public sealed class RobotsSitemapTests
             Allow: /private/public$
             Disallow: /*.pdf$
             Disallow: /equal*
-            Allow: /equal
+            Allow: /equal$
             """;
         var policy = new RobotsTxtParser().Parse(robots);
 

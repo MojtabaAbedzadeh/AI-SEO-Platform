@@ -108,6 +108,13 @@ namespace AISEO.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(2048)")
                         .HasColumnName("discovered_from_url");
 
+                    b.Property<string>("DiscoverySource")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasDefaultValue("seed")
+                        .HasColumnType("nvarchar(32)")
+                        .HasColumnName("discovery_source");
+
                     b.Property<string>("LastErrorCode")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")

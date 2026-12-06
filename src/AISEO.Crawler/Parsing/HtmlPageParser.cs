@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
+using AISEO.Crawler.Robots;
 
 namespace AISEO.Crawler.Parsing;
 
@@ -45,6 +46,15 @@ public sealed record HtmlPageAnalysis(
     public int? MainContentSentenceCount { get; init; }
     public int? MainContentLongSentenceCount { get; init; }
     public decimal? MainContentAverageWordsPerSentence { get; init; }
+    public string XRobotsTag { get; init; } = string.Empty;
+    public string EffectiveRobots { get; init; } = string.Empty;
+    public IReadOnlyList<string> RobotsDirectives { get; init; } = Array.Empty<string>();
+    public bool IsNoIndex { get; init; }
+    public bool IsNoFollow { get; init; }
+    public bool RobotsAllowed { get; init; } = true;
+    public string RobotsPolicyStatus { get; init; } = "unknown";
+    public string RobotsDecision { get; init; } = "not_evaluated";
+    public string DiscoverySource { get; init; } = "seed";
 }
 
 /// <summary>Extracts deterministic on-page SEO signals. Does not fetch URLs or follow links.</summary>
@@ -69,7 +79,11 @@ public sealed class HtmlPageParser
 
     private readonly HtmlParser _parser = new();
 
-    public HtmlPageAnalysis Parse(string html, Uri pageUri, HttpStatusCode? statusCode = null)
+    public HtmlPageAnalysis Parse(
+        string html,
+        Uri pageUri,
+        HttpStatusCode? statusCode = null,
+        IEnumerable<string>? xRobotsTagValues = null)
     {
         ArgumentNullException.ThrowIfNull(html);
         ArgumentNullException.ThrowIfNull(pageUri);
@@ -81,7 +95,22 @@ public sealed class HtmlPageParser
         var document = _parser.ParseDocument(html);
         var title = Normalize(document.QuerySelector("title")?.TextContent);
         var description = Normalize(document.QuerySelector("meta[name='description' i]")?.GetAttribute("content"));
-        var robots = Normalize(document.QuerySelector("meta[name='robots' i]")?.GetAttribute("content"));
+        var metaRobotsValues = document.QuerySelectorAll("meta[name][content]")
+            .Where(element =>
+            {
+                var name = Normalize(element.GetAttribute("name"));
+                return name.Equals("robots", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("AISEO-Crawler", StringComparison.OrdinalIgnoreCase);
+            })
+            .Select(element => Normalize(element.GetAttribute("content")))
+            .Where(value => value.Length > 0)
+            .ToArray();
+        var robots = string.Join(", ", metaRobotsValues);
+        var xRobotsValues = (xRobotsTagValues ?? Array.Empty<string>())
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value.Trim())
+            .ToArray();
+        var directives = RobotsDirectiveParser.Parse(metaRobotsValues, xRobotsValues);
         var language = Normalize(document.DocumentElement?.GetAttribute("lang"));
         var canonicalUrl = ResolveUrl(pageUri, document.QuerySelector("link[rel~='canonical' i]")?.GetAttribute("href")) ?? string.Empty;
 
@@ -157,7 +186,12 @@ public sealed class HtmlPageParser
             RepeatedMainContentParagraphCount = mainContentMetrics.RepeatedParagraphCount,
             MainContentSentenceCount = mainContentMetrics.SentenceCount,
             MainContentLongSentenceCount = mainContentMetrics.LongSentenceCount,
-            MainContentAverageWordsPerSentence = mainContentMetrics.AverageWordsPerSentence
+            MainContentAverageWordsPerSentence = mainContentMetrics.AverageWordsPerSentence,
+            XRobotsTag = string.Join(", ", xRobotsValues),
+            EffectiveRobots = directives.EffectiveValue,
+            RobotsDirectives = directives.Directives,
+            IsNoIndex = directives.NoIndex,
+            IsNoFollow = directives.NoFollow
         };
     }
 

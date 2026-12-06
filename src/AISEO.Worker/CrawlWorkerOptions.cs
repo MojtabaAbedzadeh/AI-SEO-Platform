@@ -23,7 +23,9 @@ public sealed class CrawlWorkerOptions
             throw new InvalidOperationException("CrawlWorker:MaxDepth must be between 0 and 20.");
         if (MaxPagesPerSite is < 1 or > 100_000)
             throw new InvalidOperationException("CrawlWorker:MaxPagesPerSite must be between 1 and 100000.");
-        if (string.IsNullOrWhiteSpace(UserAgent) || UserAgent.Length > 100)
-            throw new InvalidOperationException("CrawlWorker:UserAgent must contain between 1 and 100 characters.");
+        if (string.IsNullOrWhiteSpace(UserAgent) || UserAgent.Length > 100 ||
+            UserAgent.Any(character =>
+                !char.IsLetterOrDigit(character) && character is not ('-' or '_' or '.')))
+            throw new InvalidOperationException("CrawlWorker:UserAgent must be a 1-100 character product token.");
     }
 }

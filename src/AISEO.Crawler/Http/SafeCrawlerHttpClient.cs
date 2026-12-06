@@ -231,15 +231,16 @@ public sealed class SafeCrawlerHttpClient(
                     continue;
                 }
 
-                var contentType = response.Content.Headers.ContentType?.MediaType;
-                var xRobotsValues = ReadXRobotsTagValues(response);
-                var declaredLength = response.Content.Headers.ContentLength;
+                var responseContent = response.Content ?? new ByteArrayContent(Array.Empty<byte>());
+                var contentType = responseContent.Headers.ContentType?.MediaType;
+                var xRobotsValues = ReadXRobotsTagValues(response, responseContent);
+                var declaredLength = responseContent.Headers.ContentLength;
                 if (declaredLength > responseLimit)
                     return Failure("RESPONSE_TOO_LARGE",
                         "The response exceeds the configured size limit.", currentUri, redirects, response.StatusCode,
                         contentType, xRobotsValues);
 
-                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                await using var stream = await responseContent.ReadAsStreamAsync(ct);
                 await using var buffer = new MemoryStream();
                 var chunk = new byte[16 * 1024];
                 while (true)
@@ -298,12 +299,14 @@ public sealed class SafeCrawlerHttpClient(
             throw new ArgumentOutOfRangeException(nameof(options), "RequestTimeout must be positive and no greater than two minutes.");
     }
 
-    private static IReadOnlyList<string> ReadXRobotsTagValues(HttpResponseMessage response)
+    private static IReadOnlyList<string> ReadXRobotsTagValues(
+        HttpResponseMessage response,
+        HttpContent content)
     {
         var values = new List<string>();
         if (response.Headers.TryGetValues("X-Robots-Tag", out var responseValues))
             values.AddRange(responseValues);
-        if (response.Content.Headers.TryGetValues("X-Robots-Tag", out var contentValues))
+        if (content.Headers.TryGetValues("X-Robots-Tag", out var contentValues))
             values.AddRange(contentValues);
         return values;
     }

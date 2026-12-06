@@ -323,8 +323,8 @@ public sealed class CrawlWorkerRobotsIntegrationTests
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
-        var value = await command.ExecuteScalarAsync();
-        return value is null or DBNull ? null : Convert.ToString(value);
+        var scalarValue = await command.ExecuteScalarAsync();
+        return scalarValue is null or DBNull ? null : Convert.ToString(scalarValue);
     }
 
     private static async Task<int> ScalarIntAsync(

@@ -203,6 +203,7 @@ public sealed class AppDbContext(
             e.Property(x => x.Url).HasColumnName("url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.NormalizedUrl).HasColumnName("normalized_url").HasMaxLength(2048).IsRequired();
             e.Property(x => x.DiscoveredFromUrl).HasColumnName("discovered_from_url").HasMaxLength(2048);
+            e.Property(x => x.DiscoverySource).HasColumnName("discovery_source").HasMaxLength(32).HasDefaultValue("seed").IsRequired();
             e.Property(x => x.Depth).HasColumnName("depth");
             e.Property(x => x.Status).HasColumnName("status").HasMaxLength(24).IsRequired();
             e.Property(x => x.AttemptCount).HasColumnName("attempt_count");

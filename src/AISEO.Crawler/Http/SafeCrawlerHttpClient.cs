@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using AISEO.Crawler.Security;
 
 namespace AISEO.Crawler.Http;
@@ -86,7 +85,28 @@ public sealed record CrawlerFetchResult(
     byte[]? Content,
     int RedirectCount,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage)
+{
+    public IReadOnlyList<string> XRobotsTagValues { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// A bounded response for non-HTML resources such as robots.txt and XML sitemaps.
+/// It uses the same DNS validation, pinned connections and manual redirect policy
+/// as HTML page requests.
+/// </summary>
+public sealed record CrawlerResourceFetchResult(
+    bool Success,
+    HttpStatusCode? StatusCode,
+    Uri? FinalUri,
+    string? ContentType,
+    byte[]? Content,
+    int RedirectCount,
+    string? ErrorCode,
+    string? ErrorMessage)
+{
+    public IReadOnlyList<string> XRobotsTagValues { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 /// Performs bounded GET requests. Every hop is DNS-validated and connected
@@ -101,14 +121,51 @@ public sealed class SafeCrawlerHttpClient(
 
     public async Task<CrawlerFetchResult> FetchAsync(
         string inputUrl,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<Uri, bool>? targetPolicy = null)
     {
-        if (_options.MaxRedirects is < 0 or > 10)
-            throw new ArgumentOutOfRangeException(nameof(options), "MaxRedirects must be between 0 and 10.");
-        if (_options.MaxResponseBytes is < 1 or > 10 * 1024 * 1024)
-            throw new ArgumentOutOfRangeException(nameof(options), "MaxResponseBytes must be between 1 byte and 10 MiB.");
-        if (_options.RequestTimeout <= TimeSpan.Zero || _options.RequestTimeout > TimeSpan.FromMinutes(2))
-            throw new ArgumentOutOfRangeException(nameof(options), "RequestTimeout must be positive and no greater than two minutes.");
+        var resource = await FetchResourceAsync(
+            inputUrl, cancellationToken: cancellationToken, targetPolicy: targetPolicy);
+        if (!resource.Success)
+            return new CrawlerFetchResult(false, resource.StatusCode, resource.FinalUri,
+                resource.ContentType, resource.Content, resource.RedirectCount,
+                resource.ErrorCode, resource.ErrorMessage)
+            {
+                XRobotsTagValues = resource.XRobotsTagValues
+            };
+
+        if (resource.ContentType is not null &&
+            !resource.ContentType.Equals("text/html", StringComparison.OrdinalIgnoreCase) &&
+            !resource.ContentType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
+            return new CrawlerFetchResult(false, resource.StatusCode, resource.FinalUri,
+                resource.ContentType, null, resource.RedirectCount,
+                "UNSUPPORTED_CONTENT_TYPE", "The response is not HTML or XHTML.")
+            {
+                XRobotsTagValues = resource.XRobotsTagValues
+            };
+
+        return new CrawlerFetchResult(true, resource.StatusCode, resource.FinalUri,
+            resource.ContentType, resource.Content, resource.RedirectCount, null, null)
+        {
+            XRobotsTagValues = resource.XRobotsTagValues
+        };
+    }
+
+    /// <summary>
+    /// Fetches a bounded HTTP(S) resource without assuming its media type is HTML.
+    /// The per-call byte limit may reduce, but never increase, the configured global limit.
+    /// </summary>
+    public async Task<CrawlerResourceFetchResult> FetchResourceAsync(
+        string inputUrl,
+        int? maxResponseBytes = null,
+        CancellationToken cancellationToken = default,
+        Func<Uri, bool>? targetPolicy = null)
+    {
+        ValidateOptions();
+        var responseLimit = maxResponseBytes ?? _options.MaxResponseBytes;
+        if (responseLimit is < 1 || responseLimit > _options.MaxResponseBytes)
+            throw new ArgumentOutOfRangeException(nameof(maxResponseBytes),
+                "The per-request response limit must be between 1 byte and the configured global limit.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.RequestTimeout);
@@ -120,86 +177,138 @@ public sealed class SafeCrawlerHttpClient(
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var redirects = 0;
 
-        while (true)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-
-            if (!visited.Add(currentUri.AbsoluteUri))
-                return Failure("REDIRECT_LOOP", "The target returned a redirect loop.", currentUri, redirects);
-
-            var validation = await targetValidator.ValidateAsync(currentUri.AbsoluteUri, ct);
-            if (!validation.IsAllowed || validation.Uri is null)
-                return Failure(validation.ErrorCode ?? "TARGET_REJECTED",
-                    validation.ErrorMessage ?? "The target URL was rejected.", currentUri, redirects);
-
-            currentUri = validation.Uri;
-            if (currentUri.Port is not (80 or 443))
-                return Failure("PORT_NOT_ALLOWED", "The crawler only connects to public HTTP and HTTPS ports 80 and 443.", currentUri, redirects);
-
-            using var handler = handlerFactory.Create(currentUri, validation.ResolvedAddresses);
-            using var client = new HttpClient(handler, disposeHandler: false)
-            {
-                Timeout = Timeout.InfiniteTimeSpan
-            };
-            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            request.Headers.UserAgent.ParseAdd(_options.UserAgent);
-            request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml;q=0.9,*/*;q=0.1");
-
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-
-            if (IsRedirect(response.StatusCode))
-            {
-                if (redirects >= _options.MaxRedirects)
-                    return Failure("REDIRECT_LIMIT_EXCEEDED", "The target exceeded the configured redirect limit.", currentUri, redirects);
-
-                var location = response.Headers.Location;
-                if (location is null)
-                    return Failure("REDIRECT_WITHOUT_LOCATION", "The redirect response did not include a Location header.", currentUri, redirects);
-
-                if (!Uri.TryCreate(currentUri, location, out var nextUri))
-                    return Failure("INVALID_REDIRECT", "The target returned an invalid redirect URL.", currentUri, redirects);
-
-                currentUri = nextUri;
-                redirects++;
-                continue;
-            }
-
-            var contentType = response.Content.Headers.ContentType?.MediaType;
-            if (contentType is not null &&
-                !contentType.Equals("text/html", StringComparison.OrdinalIgnoreCase) &&
-                !contentType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
-                return new CrawlerFetchResult(false, response.StatusCode, currentUri, contentType,
-                    null, redirects, "UNSUPPORTED_CONTENT_TYPE", "The response is not HTML or XHTML.");
-
-            var declaredLength = response.Content.Headers.ContentLength;
-            if (declaredLength > _options.MaxResponseBytes)
-                return Failure("RESPONSE_TOO_LARGE", "The response exceeds the configured size limit.", currentUri, redirects, response.StatusCode);
-
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            await using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
             while (true)
             {
-                var read = await stream.ReadAsync(chunk.AsMemory(), ct);
-                if (read == 0)
-                    break;
+                ct.ThrowIfCancellationRequested();
 
-                if (buffer.Length + read > _options.MaxResponseBytes)
-                    return Failure("RESPONSE_TOO_LARGE", "The response exceeds the configured size limit.", currentUri, redirects, response.StatusCode);
+                if (!visited.Add(currentUri.AbsoluteUri))
+                    return Failure("REDIRECT_LOOP", "The target returned a redirect loop.", currentUri, redirects);
 
-                await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+                var validation = await targetValidator.ValidateAsync(currentUri.AbsoluteUri, ct);
+                if (!validation.IsAllowed || validation.Uri is null)
+                    return Failure(validation.ErrorCode ?? "TARGET_REJECTED",
+                        validation.ErrorMessage ?? "The target URL was rejected.", currentUri, redirects);
+
+                currentUri = validation.Uri;
+                if (currentUri.Port is not (80 or 443))
+                    return Failure("PORT_NOT_ALLOWED",
+                        "The crawler only connects to public HTTP and HTTPS ports 80 and 443.", currentUri, redirects);
+
+                if (targetPolicy is not null && !targetPolicy(currentUri))
+                    return Failure("ROBOTS_DISALLOWED",
+                        "The requested URL or redirect target is not permitted by the crawl policy.", currentUri, redirects);
+
+                using var handler = handlerFactory.Create(currentUri, validation.ResolvedAddresses);
+                using var client = new HttpClient(handler, disposeHandler: false)
+                {
+                    Timeout = Timeout.InfiniteTimeSpan
+                };
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                request.Headers.UserAgent.ParseAdd(_options.UserAgent);
+                request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml,text/xml,text/plain;q=0.9,*/*;q=0.1");
+
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+                if (IsRedirect(response.StatusCode))
+                {
+                    if (redirects >= _options.MaxRedirects)
+                        return Failure("REDIRECT_LIMIT_EXCEEDED",
+                            "The target exceeded the configured redirect limit.", currentUri, redirects);
+
+                    var location = response.Headers.Location;
+                    if (location is null)
+                        return Failure("REDIRECT_WITHOUT_LOCATION",
+                            "The redirect response did not include a Location header.", currentUri, redirects);
+
+                    if (!Uri.TryCreate(currentUri, location, out var nextUri))
+                        return Failure("INVALID_REDIRECT",
+                            "The target returned an invalid redirect URL.", currentUri, redirects);
+
+                    currentUri = nextUri;
+                    redirects++;
+                    continue;
+                }
+
+                var responseContent = response.Content ?? new ByteArrayContent(Array.Empty<byte>());
+                var contentType = responseContent.Headers.ContentType?.MediaType;
+                var xRobotsValues = ReadXRobotsTagValues(response, responseContent);
+                var declaredLength = responseContent.Headers.ContentLength;
+                if (declaredLength > responseLimit)
+                    return Failure("RESPONSE_TOO_LARGE",
+                        "The response exceeds the configured size limit.", currentUri, redirects, response.StatusCode,
+                        contentType, xRobotsValues);
+
+                await using var stream = await responseContent.ReadAsStreamAsync(ct);
+                await using var buffer = new MemoryStream();
+                var chunk = new byte[16 * 1024];
+                while (true)
+                {
+                    var read = await stream.ReadAsync(chunk.AsMemory(), ct);
+                    if (read == 0)
+                        break;
+
+                    if (buffer.Length + read > responseLimit)
+                        return Failure("RESPONSE_TOO_LARGE",
+                            "The response exceeds the configured size limit.", currentUri, redirects,
+                            response.StatusCode, contentType, xRobotsValues);
+
+                    await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+                }
+
+                return new CrawlerResourceFetchResult(
+                    response.IsSuccessStatusCode,
+                    response.StatusCode,
+                    currentUri,
+                    contentType,
+                    buffer.ToArray(),
+                    redirects,
+                    response.IsSuccessStatusCode ? null : "HTTP_ERROR",
+                    response.IsSuccessStatusCode ? null : $"The target returned HTTP {(int)response.StatusCode}.")
+                {
+                    XRobotsTagValues = xRobotsValues
+                };
             }
-
-            return new CrawlerFetchResult(
-                response.IsSuccessStatusCode,
-                response.StatusCode,
-                currentUri,
-                contentType,
-                buffer.ToArray(),
-                redirects,
-                response.IsSuccessStatusCode ? null : "HTTP_ERROR",
-                response.IsSuccessStatusCode ? null : $"The target returned HTTP {(int)response.StatusCode}.");
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            return Failure("REQUEST_TIMEOUT", "The crawl request exceeded its configured timeout.", currentUri, redirects);
+        }
+        catch (HttpRequestException exception)
+        {
+            return Failure("HTTP_REQUEST_FAILED", $"The HTTP request failed: {exception.Message}", currentUri, redirects);
+        }
+        catch (SocketException exception)
+        {
+            return Failure("NETWORK_ERROR", $"The network request failed: {exception.Message}", currentUri, redirects);
+        }
+        catch (IOException exception)
+        {
+            return Failure("RESPONSE_READ_FAILED", $"The response body could not be read: {exception.Message}", currentUri, redirects);
+        }
+    }
+
+    private void ValidateOptions()
+    {
+        if (_options.MaxRedirects is < 0 or > 10)
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxRedirects must be between 0 and 10.");
+        if (_options.MaxResponseBytes is < 1 or > 10 * 1024 * 1024)
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxResponseBytes must be between 1 byte and 10 MiB.");
+        if (_options.RequestTimeout <= TimeSpan.Zero || _options.RequestTimeout > TimeSpan.FromMinutes(2))
+            throw new ArgumentOutOfRangeException(nameof(options), "RequestTimeout must be positive and no greater than two minutes.");
+    }
+
+    private static IReadOnlyList<string> ReadXRobotsTagValues(
+        HttpResponseMessage response,
+        HttpContent content)
+    {
+        var values = new List<string>();
+        if (response.Headers.TryGetValues("X-Robots-Tag", out var responseValues))
+            values.AddRange(responseValues);
+        if (content.Headers.TryGetValues("X-Robots-Tag", out var contentValues))
+            values.AddRange(contentValues);
+        return values;
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode) =>
@@ -209,11 +318,16 @@ public sealed class SafeCrawlerHttpClient(
             HttpStatusCode.TemporaryRedirect or
             HttpStatusCode.PermanentRedirect;
 
-    private static CrawlerFetchResult Failure(
+    private static CrawlerResourceFetchResult Failure(
         string code,
         string message,
         Uri? uri = null,
         int redirects = 0,
-        HttpStatusCode? status = null) =>
-        new(false, status, uri, null, null, redirects, code, message);
+        HttpStatusCode? status = null,
+        string? contentType = null,
+        IReadOnlyList<string>? xRobotsValues = null) =>
+        new(false, status, uri, contentType, null, redirects, code, message)
+        {
+            XRobotsTagValues = xRobotsValues ?? Array.Empty<string>()
+        };
 }

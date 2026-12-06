@@ -9,6 +9,7 @@ public sealed class CrawlWorkerOptions
     public int MaxAttempts { get; set; } = 5;
     public int MaxDepth { get; set; } = 5;
     public int MaxPagesPerSite { get; set; } = 500;
+    public string UserAgent { get; set; } = "AISEO-Crawler";
 
     public void Validate()
     {
@@ -22,5 +23,9 @@ public sealed class CrawlWorkerOptions
             throw new InvalidOperationException("CrawlWorker:MaxDepth must be between 0 and 20.");
         if (MaxPagesPerSite is < 1 or > 100_000)
             throw new InvalidOperationException("CrawlWorker:MaxPagesPerSite must be between 1 and 100000.");
+        if (string.IsNullOrWhiteSpace(UserAgent) || UserAgent.Length > 100 ||
+            UserAgent.Any(character =>
+                !char.IsLetterOrDigit(character) && character is not ('-' or '_' or '.')))
+            throw new InvalidOperationException("CrawlWorker:UserAgent must be a 1-100 character product token.");
     }
 }

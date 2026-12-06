@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../AISEO.Api/AISEO.Api.csproj" />
     <ProjectReference Include="../AISEO.Infrastructure/AISEO.Infrastructure.csproj" />
+    <ProjectReference Include="../AISEO.Worker/AISEO.Worker.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />

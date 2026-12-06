@@ -13,6 +13,7 @@ public sealed class CrawlQueueEntry
     public string Url { get; set; } = string.Empty;
     public string NormalizedUrl { get; set; } = string.Empty;
     public string? DiscoveredFromUrl { get; set; }
+    public string DiscoverySource { get; set; } = "seed";
     public int Depth { get; set; }
     public string Status { get; set; } = "pending";
     public int AttemptCount { get; set; }

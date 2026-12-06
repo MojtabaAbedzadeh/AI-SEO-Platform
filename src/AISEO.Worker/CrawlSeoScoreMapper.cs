@@ -22,7 +22,7 @@ public static class CrawlSeoScoreMapper
             Title = analysis.Title,
             MetaDescription = analysis.MetaDescription,
             CanonicalUrl = analysis.CanonicalUrl,
-            Robots = analysis.Robots,
+            Robots = string.IsNullOrWhiteSpace(analysis.EffectiveRobots) ? analysis.Robots : analysis.EffectiveRobots,
             Language = analysis.Language,
             WordCount = analysis.WordCount,
             MainContentWordCount = analysis.MainContentWordCount,

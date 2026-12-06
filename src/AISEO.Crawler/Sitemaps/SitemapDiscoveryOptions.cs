@@ -10,8 +10,8 @@ public sealed record SitemapDiscoveryOptions
 
     public void Validate()
     {
-        if (MaxResponseBytes is < 1 or > 10 * 1024 * 1024)
-            throw new InvalidOperationException("SitemapDiscovery:MaxResponseBytes must be between 1 byte and 10 MiB.");
+        if (MaxResponseBytes is < 1 or > 2 * 1024 * 1024)
+            throw new InvalidOperationException("SitemapDiscovery:MaxResponseBytes must be between 1 byte and 2 MiB.");
         if (MaxSitemapsPerOrigin is < 1 or > 50)
             throw new InvalidOperationException("SitemapDiscovery:MaxSitemapsPerOrigin must be between 1 and 50.");
         if (MaxUrlsPerOrigin is < 1 or > 50_000)

@@ -1001,7 +1001,7 @@ public sealed class DurableCrawlWorker(
                                         SELECT 1 FROM dbo.crawl_queue
                                         WHERE tenant_id = @tenantId
                                           AND crawl_run_id = @crawlRunId
-                                          AND status = N'completed'
+                                          AND status IN (N'completed', N'skipped')
                                     )
                                     THEN N'completed_with_errors'
                                     ELSE N'failed'

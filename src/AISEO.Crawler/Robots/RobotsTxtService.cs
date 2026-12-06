@@ -11,17 +11,18 @@ namespace AISEO.Crawler.Robots;
 /// </summary>
 public sealed class RobotsTxtService(
     SafeCrawlerHttpClient httpClient,
-    RobotsTxtParser parser)
+    RobotsTxtParser parser,
+    RobotsTxtOptions? options = null)
 {
     public const int MaximumRobotsBytes = 512 * 1024;
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan FailureCacheDuration = TimeSpan.FromMinutes(2);
+    private readonly RobotsTxtOptions _options = options ?? new RobotsTxtOptions();
 
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<RobotsPolicy> GetPolicyAsync(Uri pageUri, CancellationToken cancellationToken = default)
     {
+        _options.Validate();
         ArgumentNullException.ThrowIfNull(pageUri);
         if (!pageUri.IsAbsoluteUri ||
             (pageUri.Scheme != Uri.UriSchemeHttp && pageUri.Scheme != Uri.UriSchemeHttps))
@@ -44,7 +45,7 @@ public sealed class RobotsTxtService(
             try
             {
                 var fetch = await httpClient.FetchResourceAsync(
-                    robotsUri.AbsoluteUri, MaximumRobotsBytes, cancellationToken);
+                    robotsUri.AbsoluteUri, _options.MaxResponseBytes, cancellationToken);
 
                 if (fetch.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
                 {
@@ -76,8 +77,8 @@ public sealed class RobotsTxtService(
             }
 
             var duration = policy.Status is "available" or "unavailable"
-                ? CacheDuration
-                : FailureCacheDuration;
+                ? TimeSpan.FromMinutes(_options.CacheMinutes)
+                : TimeSpan.FromMinutes(_options.FailureCacheMinutes);
             _cache[key] = new CacheEntry(policy, DateTimeOffset.UtcNow.Add(duration));
             return policy;
         }

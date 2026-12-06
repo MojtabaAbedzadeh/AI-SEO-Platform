@@ -17,7 +17,7 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("http://private.example");
 
-        Assert.False(result.Success);
+        Assert.False(result.IsHtmlResponse);
         Assert.Equal("NON_PUBLIC_DNS_ANSWER", result.ErrorCode);
         Assert.Equal(0, factory.Created);
     }
@@ -30,7 +30,7 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("https://example.com:8443");
 
-        Assert.False(result.Success);
+        Assert.False(result.IsHtmlResponse);
         Assert.Equal("PORT_NOT_ALLOWED", result.ErrorCode);
         Assert.Equal(0, factory.Created);
     }
@@ -47,9 +47,79 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("https://example.com/");
 
-        Assert.False(result.Success);
+        Assert.False(result.IsHtmlResponse);
         Assert.Equal("NON_PUBLIC_ADDRESS", result.ErrorCode);
         Assert.Equal(1, factory.Created);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Redirect)]
+    public async Task FollowsPermanentAndTemporaryRedirects(HttpStatusCode redirectStatus)
+    {
+        var factory = new RecordingHandlerFactory(
+            _ => new HttpResponseMessage(redirectStatus)
+            {
+                Headers = { Location = new Uri("/destination", UriKind.Relative) }
+            });
+        var client = CreateClient(new FakeDnsResolver(IPAddress.Parse("93.184.216.34")), factory);
+
+        var result = await client.FetchAsync("https://example.com/start");
+
+        Assert.True(result.IsHtmlResponse);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Equal("https://example.com/destination", result.FinalUri!.AbsoluteUri);
+        Assert.Equal(1, result.RedirectCount);
+        Assert.Equal(2, factory.Created);
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(410)]
+    [InlineData(500)]
+    public async Task ReturnsHtmlBodyForNonSuccessHttpStatus(int statusCode)
+    {
+        const string html = "<html><title>Not available</title><body>Page response</body></html>";
+        var expectedStatus = (HttpStatusCode)statusCode;
+        var factory = new RecordingHandlerFactory(_ =>
+            new HttpResponseMessage(expectedStatus)
+            {
+                Content = new StringContent(html, Encoding.UTF8, "text/html")
+            });
+        var client = CreateClient(new FakeDnsResolver(IPAddress.Parse("93.184.216.34")), factory);
+
+        var result = await client.FetchAsync("https://example.com/missing");
+
+        Assert.True(result.IsHtmlResponse);
+        Assert.True(result.Success);
+        Assert.Equal(expectedStatus, result.StatusCode);
+        Assert.Equal(html, Encoding.UTF8.GetString(result.Content!));
+        Assert.Equal("text/html", result.ContentType);
+        Assert.Null(result.ErrorCode);
+        Assert.Null(result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task PreservesFinalNonSuccessStatusAfterRedirect()
+    {
+        const string html = "<html><title>Gone</title></html>";
+        var factory = new RecordingHandlerFactory(
+            _ => new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri("/gone", UriKind.Relative) }
+            },
+            _ => new HttpResponseMessage(HttpStatusCode.Gone)
+            {
+                Content = new StringContent(html, Encoding.UTF8, "text/html")
+            });
+        var client = CreateClient(new FakeDnsResolver(IPAddress.Parse("93.184.216.34")), factory);
+
+        var result = await client.FetchAsync("https://example.com/old");
+
+        Assert.True(result.IsHtmlResponse);
+        Assert.Equal(HttpStatusCode.Gone, result.StatusCode);
+        Assert.Equal("https://example.com/gone", result.FinalUri!.AbsoluteUri);
+        Assert.Equal(1, result.RedirectCount);
     }
 
     [Fact]
@@ -70,8 +140,9 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("https://example.com/");
 
-        Assert.False(result.Success);
+        Assert.False(result.IsHtmlResponse);
         Assert.Equal("RESPONSE_TOO_LARGE", result.ErrorCode);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
     }
 
     [Fact]
@@ -86,8 +157,10 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("https://example.com/");
 
-        Assert.False(result.Success);
+        Assert.False(result.IsHtmlResponse);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.Equal("UNSUPPORTED_CONTENT_TYPE", result.ErrorCode);
+        Assert.Null(result.Content);
     }
 
     [Fact]
@@ -103,9 +176,38 @@ public sealed class SafeCrawlerHttpClientTests
 
         var result = await client.FetchAsync("https://example.com/");
 
-        Assert.True(result.Success);
+        Assert.True(result.IsHtmlResponse);
         Assert.Equal(html, Encoding.UTF8.GetString(result.Content!));
         Assert.Equal("text/html", result.ContentType);
+    }
+
+    [Fact]
+    public async Task ConvertsConnectionFailureToTransportFailureWithoutHttpStatus()
+    {
+        var factory = new RecordingHandlerFactory(_ => throw new HttpRequestException("connection refused"));
+        var client = CreateClient(new FakeDnsResolver(IPAddress.Parse("93.184.216.34")), factory);
+
+        var result = await client.FetchAsync("https://example.com/");
+
+        Assert.False(result.IsHtmlResponse);
+        Assert.Null(result.StatusCode);
+        Assert.Equal("HTTP_REQUEST_FAILED", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ConvertsRequestTimeoutToTransportFailureWithoutHttpStatus()
+    {
+        var factory = new DelayedHandlerFactory();
+        var client = CreateClient(
+            new FakeDnsResolver(IPAddress.Parse("93.184.216.34")),
+            factory,
+            new CrawlerFetchOptions { RequestTimeout = TimeSpan.FromMilliseconds(50) });
+
+        var result = await client.FetchAsync("https://example.com/");
+
+        Assert.False(result.IsHtmlResponse);
+        Assert.Null(result.StatusCode);
+        Assert.Equal("REQUEST_TIMEOUT", result.ErrorCode);
     }
 
     private static SafeCrawlerHttpClient CreateClient(
@@ -146,5 +248,22 @@ public sealed class SafeCrawlerHttpClientTests
             HttpRequestMessage request,
             CancellationToken cancellationToken) =>
             Task.FromResult(response(request));
+    }
+
+    private sealed class DelayedHandlerFactory : IPinnedHttpMessageHandlerFactory
+    {
+        public HttpMessageHandler Create(Uri target, IReadOnlyList<IPAddress> validatedAddresses) =>
+            new DelayedHandler();
+    }
+
+    private sealed class DelayedHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 }

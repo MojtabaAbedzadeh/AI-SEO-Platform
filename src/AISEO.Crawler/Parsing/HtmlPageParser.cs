@@ -100,8 +100,9 @@ public sealed class HtmlPageParser
             .Where(element =>
             {
                 var name = Normalize(element.GetAttribute("name"));
-                return name.Equals("robots", StringComparison.OrdinalIgnoreCase) ||
-                       userAgent.Contains(name, StringComparison.OrdinalIgnoreCase);
+                return name.Length > 0 &&
+                       (name.Equals("robots", StringComparison.OrdinalIgnoreCase) ||
+                        userAgent.Contains(name, StringComparison.OrdinalIgnoreCase));
             })
             .Select(element => Normalize(element.GetAttribute("content")))
             .Where(value => value.Length > 0)

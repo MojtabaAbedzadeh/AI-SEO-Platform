@@ -121,9 +121,11 @@ public sealed class SafeCrawlerHttpClient(
 
     public async Task<CrawlerFetchResult> FetchAsync(
         string inputUrl,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<Uri, bool>? targetPolicy = null)
     {
-        var resource = await FetchResourceAsync(inputUrl, cancellationToken: cancellationToken);
+        var resource = await FetchResourceAsync(
+            inputUrl, cancellationToken: cancellationToken, targetPolicy: targetPolicy);
         if (!resource.Success)
             return new CrawlerFetchResult(false, resource.StatusCode, resource.FinalUri,
                 resource.ContentType, resource.Content, resource.RedirectCount,
@@ -156,7 +158,8 @@ public sealed class SafeCrawlerHttpClient(
     public async Task<CrawlerResourceFetchResult> FetchResourceAsync(
         string inputUrl,
         int? maxResponseBytes = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<Uri, bool>? targetPolicy = null)
     {
         ValidateOptions();
         var responseLimit = maxResponseBytes ?? _options.MaxResponseBytes;
@@ -192,6 +195,10 @@ public sealed class SafeCrawlerHttpClient(
                 if (currentUri.Port is not (80 or 443))
                     return Failure("PORT_NOT_ALLOWED",
                         "The crawler only connects to public HTTP and HTTPS ports 80 and 443.", currentUri, redirects);
+
+                if (targetPolicy is not null && !targetPolicy(currentUri))
+                    return Failure("ROBOTS_DISALLOWED",
+                        "The requested URL or redirect target is not permitted by the crawl policy.", currentUri, redirects);
 
                 using var handler = handlerFactory.Create(currentUri, validation.ResolvedAddresses);
                 using var client = new HttpClient(handler, disposeHandler: false)

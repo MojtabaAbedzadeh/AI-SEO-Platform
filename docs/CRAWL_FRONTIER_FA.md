@@ -8,7 +8,7 @@ The crawl frontier is a bounded, in-memory queue for a single site origin.
 - Accepts only absolute HTTP/HTTPS links on the exact same origin (scheme, host and port).
 - Normalizes fragments and default ports for deduplication while preserving query strings.
 - Skips `nofollow` links by default; page-level nofollow suppresses all outgoing links.
-- Uses the origin's robots policy before URL admission; the durable worker also applies the same policy before page fetch.
+- The durable worker applies the origin's robots policy before URL admission and before page fetch.
 - Enforces maximum depth and unique page count.
 - Uses breadth-first ordering and preserves discovery order at equal depth.
 - Exposes a snapshot of discovered, pending, dequeued and rejected counts.

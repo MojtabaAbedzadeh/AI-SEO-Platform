@@ -22,6 +22,12 @@ builder.Services.Configure<CrawlWorkerOptions>(
 builder.Services.AddSingleton<IDnsResolver, SystemDnsResolver>();
 builder.Services.AddSingleton<CrawlTargetValidator>();
 builder.Services.AddSingleton<IPinnedHttpMessageHandlerFactory, PinnedSocketsHttpMessageHandlerFactory>();
+builder.Services.AddSingleton(sp =>
+{
+    var crawlOptions = builder.Configuration.GetSection(CrawlWorkerOptions.SectionName).Get<CrawlWorkerOptions>()
+        ?? new CrawlWorkerOptions();
+    return new CrawlerFetchOptions { UserAgent = crawlOptions.UserAgent };
+});
 builder.Services.AddSingleton<SafeCrawlerHttpClient>();
 builder.Services.AddSingleton<HtmlPageParser>();
 builder.Services.AddSingleton<RobotsTxtParser>();

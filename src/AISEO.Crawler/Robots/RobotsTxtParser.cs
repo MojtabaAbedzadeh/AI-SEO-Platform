@@ -191,7 +191,10 @@ public sealed class RobotsTxtParser
                 directive.Equals("disallow", StringComparison.OrdinalIgnoreCase))
             {
                 if (current is null)
+                {
+                    malformedLines++;
                     continue;
+                }
 
                 // An empty Disallow value means no restriction.
                 if (value.Length == 0)

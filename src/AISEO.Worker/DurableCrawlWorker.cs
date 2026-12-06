@@ -107,7 +107,8 @@ public sealed class DurableCrawlWorker(
         try
         {
             var fetch = await httpClient.FetchAsync(item.Url, cancellationToken);
-            if (!fetch.Success || fetch.FinalUri is null || fetch.Content is null)
+            // A received HTML response remains analyzable even when its HTTP status is 4xx or 5xx.
+            if (!fetch.IsHtmlResponse || fetch.FinalUri is null || fetch.Content is null)
             {
                 await RecordFailureAsync(
                     db, tenantId, item,

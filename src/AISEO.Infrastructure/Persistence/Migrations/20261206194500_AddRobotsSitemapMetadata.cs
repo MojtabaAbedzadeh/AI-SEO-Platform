@@ -38,25 +38,26 @@ public sealed class AddRobotsSitemapMetadata : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
-            ALTER TABLE dbo.crawl_page_results
-                DROP CONSTRAINT DF_crawl_page_results_x_robots_tag,
-                DROP CONSTRAINT DF_crawl_page_results_effective_robots,
-                DROP CONSTRAINT DF_crawl_page_results_is_noindex,
-                DROP CONSTRAINT DF_crawl_page_results_is_nofollow,
-                DROP CONSTRAINT DF_crawl_page_results_robots_allowed,
-                DROP CONSTRAINT DF_crawl_page_results_robots_policy_status,
-                DROP CONSTRAINT DF_crawl_page_results_robots_decision,
-                DROP CONSTRAINT DF_crawl_page_results_discovery_source;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_x_robots_tag;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_effective_robots;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_is_noindex;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_is_nofollow;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_robots_allowed;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_robots_policy_status;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_robots_decision;
+            ALTER TABLE dbo.crawl_page_results DROP CONSTRAINT DF_crawl_page_results_discovery_source;
 
-            ALTER TABLE dbo.crawl_page_results
-                DROP COLUMN x_robots_tag, effective_robots, is_noindex, is_nofollow,
-                    robots_allowed, robots_policy_status, robots_decision, discovery_source;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN x_robots_tag;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN effective_robots;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN is_noindex;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN is_nofollow;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN robots_allowed;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN robots_policy_status;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN robots_decision;
+            ALTER TABLE dbo.crawl_page_results DROP COLUMN discovery_source;
 
-            ALTER TABLE dbo.crawl_queue
-                DROP CONSTRAINT DF_crawl_queue_discovery_source;
-
-            ALTER TABLE dbo.crawl_queue
-                DROP COLUMN discovery_source;
+            ALTER TABLE dbo.crawl_queue DROP CONSTRAINT DF_crawl_queue_discovery_source;
+            ALTER TABLE dbo.crawl_queue DROP COLUMN discovery_source;
             """);
     }
 }

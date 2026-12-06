@@ -11,10 +11,13 @@ The worker consumes `dbo.crawl_queue` directly from SQL Server. It does not use 
 - Every claim receives a random lease token and an expiry. Completion and retry updates require the same token, preventing a stale worker from overwriting a newer claim.
 - Mark the associated crawl run as running and record its start time.
 - Clear SQL session context before closing the connection. If cleanup fails, clear the SqlClient pool.
-- Fetch using the pinned, DNS-validated crawler HTTP transport and parse HTML using the existing parser.
+- Fetch and cache robots.txt per origin; skip disallowed queue items before requesting their page.
+- Discover same-origin sitemap URLs from robots.txt and conventional sitemap paths, then enqueue policy-allowed sitemap URLs within configured limits.
+- Fetch pages using the pinned, DNS-validated crawler HTTP transport and parse HTML plus Meta Robots/X-Robots-Tag directives.
 - Persist the page result and SEO score for the queue item.
 - Replace normalized child snapshots for headings, links, images, alternate languages and JSON-LD inside a SQL transaction.
-- Enqueue same-origin, non-nofollow links into the same crawl run up to configured depth and page-count limits.
+- Enqueue same-origin links only when both robots.txt and page-level/link-level nofollow policy permit them; record seed, html_link and sitemap discovery sources.
+- Persist raw/effective robots directives, robots decision/status, and discovery source with page results.
 - Retry transient failures with exponential backoff, capped at 15 minutes. Non-retryable HTTP 4xx and unsafe-target rejections are terminal.
 - When no pending or leased queue items remain, finalize the run as completed, completed-with-errors or failed.
 
@@ -31,7 +34,8 @@ Set the same SQL Server connection string used by the API under `ConnectionStrin
     "LeaseDurationSeconds": 120,
     "MaxAttempts": 5,
     "MaxDepth": 5,
-    "MaxPagesPerSite": 500
+    "MaxPagesPerSite": 500,
+    "UserAgent": "AISEO-Crawler"
   }
 }
 ```
@@ -49,7 +53,7 @@ The API exposes run summaries at `GET /api/v1/sites/{siteId}/crawls`. Page resul
 
 ## Current boundaries
 
-The worker processes one item per active tenant per poll cycle. Robots.txt, sitemap discovery, per-host throttling, lease renewal and configurable parallel worker limits remain follow-up work. The customer dashboard can compare two historical runs by page-level SEO score and by issue-code changes on pages successfully analyzed in both runs. It does not yet produce arbitrary HTML/content diffs or compare issues on pages that were not analyzed in both runs.
+The worker processes one item per active tenant per poll cycle. Per-host throttling, lease renewal and configurable parallel worker limits remain follow-up work. Robots.txt, sitemap discovery and page-level crawl directives are implemented; see ROBOTS_SITEMAP_CRAWLING_FA.md. The customer dashboard can compare two historical runs by page-level SEO score and by issue-code changes on pages successfully analyzed in both runs. It does not yet produce arbitrary HTML/content diffs or compare issues on pages that were not analyzed in both runs.
 
 Run:
 

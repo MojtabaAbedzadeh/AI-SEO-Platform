@@ -220,7 +220,7 @@ public sealed class RobotsTxtParser
             .ToArray();
 
         var status = malformedLines > 0 ? "malformed" : "available";
-        var failClosed = parsedGroups.Length == 0 && malformedLines > 0;
+        var failClosed = malformedLines > 0;
         return new RobotsPolicy(
             parsedGroups,
             sitemapUrls.DistinctBy(uri => uri.AbsoluteUri, StringComparer.OrdinalIgnoreCase).ToArray(),

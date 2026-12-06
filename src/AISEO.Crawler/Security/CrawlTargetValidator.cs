@@ -35,32 +35,51 @@ public sealed record CrawlTargetValidationResult(
 /// </summary>
 public sealed class CrawlTargetValidator(IDnsResolver dnsResolver)
 {
-    private static readonly IPAddress Ipv6GlobalUnicastPrefix = IPAddress.Parse("2000::");
+    // Explicitly allocated IPv6 global-unicast prefixes from the IANA
+    // registry. Unlisted space inside 2000::/3 is reserved for future use.
+    private static readonly (IPAddress Network, int PrefixLength)[] PublicIpv6Prefixes =
+    [
+        (IPAddress.Parse("2001:200::"), 23),
+        (IPAddress.Parse("2001:400::"), 23),
+        (IPAddress.Parse("2001:600::"), 23),
+        (IPAddress.Parse("2001:800::"), 22),
+        (IPAddress.Parse("2001:c00::"), 23),
+        (IPAddress.Parse("2001:e00::"), 23),
+        (IPAddress.Parse("2001:1200::"), 23),
+        (IPAddress.Parse("2001:1400::"), 22),
+        (IPAddress.Parse("2001:1800::"), 23),
+        (IPAddress.Parse("2001:1a00::"), 23),
+        (IPAddress.Parse("2001:1c00::"), 22),
+        (IPAddress.Parse("2001:2000::"), 19),
+        (IPAddress.Parse("2001:4000::"), 23),
+        (IPAddress.Parse("2001:4200::"), 23),
+        (IPAddress.Parse("2001:4400::"), 23),
+        (IPAddress.Parse("2001:4600::"), 23),
+        (IPAddress.Parse("2001:4800::"), 23),
+        (IPAddress.Parse("2001:4a00::"), 23),
+        (IPAddress.Parse("2001:4c00::"), 23),
+        (IPAddress.Parse("2001:5000::"), 20),
+        (IPAddress.Parse("2001:8000::"), 19),
+        (IPAddress.Parse("2001:a000::"), 20),
+        (IPAddress.Parse("2001:b000::"), 20),
+        (IPAddress.Parse("2003::"), 18),
+        (IPAddress.Parse("2400::"), 12),
+        (IPAddress.Parse("2410::"), 12),
+        (IPAddress.Parse("2600::"), 12),
+        (IPAddress.Parse("2610::"), 23),
+        (IPAddress.Parse("2620::"), 23),
+        (IPAddress.Parse("2630::"), 12),
+        (IPAddress.Parse("2800::"), 12),
+        (IPAddress.Parse("2a00::"), 12),
+        (IPAddress.Parse("2a10::"), 12),
+        (IPAddress.Parse("2c00::"), 12)
+    ];
 
-    // Conservative denylist within the global-unicast allocation. The complete
-    // 2001::/23 IETF assignment block is denied rather than trying to support
-    // individual protocol anycast and special-purpose exceptions.
+    // Special-purpose prefixes that overlap otherwise allocated GUA ranges.
     private static readonly (IPAddress Network, int PrefixLength)[] NonPublicIpv6Prefixes =
     [
-        (IPAddress.Parse("2001::"), 23),
         (IPAddress.Parse("2001:db8::"), 32),
-        (IPAddress.Parse("2002::"), 16),
-        (IPAddress.Parse("2620:4f:8000::"), 48),
-        (IPAddress.Parse("2d00::"), 8),
-        (IPAddress.Parse("2e00::"), 7),
-        (IPAddress.Parse("3000::"), 5),
-        (IPAddress.Parse("3800::"), 6),
-        (IPAddress.Parse("3c00::"), 7),
-        (IPAddress.Parse("3e00::"), 8),
-        (IPAddress.Parse("3f00::"), 9),
-        (IPAddress.Parse("3f80::"), 10),
-        (IPAddress.Parse("3fc0::"), 11),
-        (IPAddress.Parse("3fe0::"), 12),
-        (IPAddress.Parse("3ff0::"), 13),
-        (IPAddress.Parse("3ff8::"), 14),
-        (IPAddress.Parse("3ffc::"), 15),
-        (IPAddress.Parse("3ffe::"), 16),
-        (IPAddress.Parse("3fff::"), 20)
+        (IPAddress.Parse("2620:4f:8000::"), 48)
     ];
 
     public async Task<CrawlTargetValidationResult> ValidateAsync(
@@ -155,14 +174,13 @@ public sealed class CrawlTargetValidator(IDnsResolver dnsResolver)
 
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            // IANA defines 2000::/3 as the currently assignable IPv6
-            // global-unicast space. All other IPv6 address space is denied.
-            if (!IsInPrefix(address, Ipv6GlobalUnicastPrefix, 3))
+            // Require membership in an explicitly allocated IANA global-unicast
+            // prefix. This also rejects unallocated space reserved for future use.
+            if (!PublicIpv6Prefixes.Any(prefix =>
+                    IsInPrefix(address, prefix.Network, prefix.PrefixLength)))
                 return false;
 
-            // Deny IANA special-purpose and reserved allocations within
-            // 2000::/3, including documentation, 6to4, protocol assignments,
-            // AS112, and the unallocated high-end portions of the GUA block.
+            // A few special-purpose allocations overlap RIR-delegated prefixes.
             return !NonPublicIpv6Prefixes.Any(prefix =>
                 IsInPrefix(address, prefix.Network, prefix.PrefixLength));
         }

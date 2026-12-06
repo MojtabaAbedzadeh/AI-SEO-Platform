@@ -735,6 +735,35 @@ public sealed class DurableCrawlWorker(
                 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
                 try
                 {
+                    var ownsLease = await ScalarInTransactionAsync(
+                        connection,
+                        transaction,
+                        """
+                        SELECT CASE WHEN EXISTS
+                        (
+                            SELECT 1
+                            FROM dbo.crawl_queue WITH (UPDLOCK, HOLDLOCK)
+                            WHERE id = @id
+                              AND tenant_id = @tenantId
+                              AND status = N'leased'
+                              AND lease_token = @leaseToken
+                              AND lease_expires_at > SYSUTCDATETIME()
+                        ) THEN 1 ELSE 0 END;
+                        """,
+                        cancellationToken,
+                        ("@id", item.Id, DbType.Guid),
+                        ("@tenantId", tenantId, DbType.Guid),
+                        ("@leaseToken", item.LeaseToken, DbType.String));
+
+                    if (Convert.ToInt32(ownsLease) != 1)
+                    {
+                        await transaction.RollbackAsync(cancellationToken);
+                        logger.LogWarning(
+                            "Lease expired before sitemap URLs could be enqueued for crawl item {QueueId}.",
+                            item.Id);
+                        return true;
+                    }
+
                     await EnqueueDiscoveredUrlsAsync(
                         connection,
                         transaction,
